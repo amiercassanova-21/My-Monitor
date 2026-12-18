@@ -51,6 +51,10 @@ object UpdateChecker {
 
 /** Catatan perubahan per versi (terbaru di atas). */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "1.1.1" to listOf(
+        "Angka & satuan kecepatan di status bar lebih besar",
+        "Halaman Tentang lebih ringkas",
+    ),
     "1.1.0" to listOf(
         "Beranda baru: kartu ringkasan hari ini, bulan ini, dan grafik 7 hari",
         "Riwayat pemakaian per tanggal dan per aplikasi",

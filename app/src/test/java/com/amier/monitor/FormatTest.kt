@@ -69,6 +69,8 @@ class FormatTest {
     @Test fun nomorBuildDanKuota() {
         assertEquals(12, buildNumberOf("build-12"))
         assertEquals(null, buildNumberOf("v1.0.0"))
+        assertEquals("1.1.0", versionOf("Amier Monitor 1.1.0 (build 5)"))
+        assertEquals(null, versionOf("Amier Monitor"))
         assertEquals(100_000_000_000L, quotaBytesOf(100f))
         assertEquals(12.5f, parseGb("12,5"))
         assertEquals(0f, parseGb("abc"))

@@ -101,6 +101,9 @@ fun dayLabel(d: LocalDate): String = "${d.dayOfWeek.getDisplayName(DateTextStyle
 
 fun bytesOrDash(v: Long?) = v?.let(::formatBytes) ?: "—"
 
+/** "Versi 1.2.0" dari judul rilis (tanpa nomor build); "Versi terbaru" bila judul tidak memuat versi. */
+fun versionLabel(r: Release): String = versionOf(r.title)?.let { "Versi $it" } ?: "Versi terbaru"
+
 @Composable
 fun mobileColor() = MaterialTheme.colorScheme.primary
 
@@ -260,7 +263,7 @@ private fun UpdateCard(r: Release, onUpdate: (Release) -> Unit) {
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Versi baru tersedia", style = MaterialTheme.typography.titleMedium)
-                Text("Build ${r.build}", style = MaterialTheme.typography.bodySmall)
+                Text(versionLabel(r), style = MaterialTheme.typography.bodySmall)
             }
             Button(onClick = { onUpdate(r) }) { Text("Unduh") }
         }
@@ -525,7 +528,6 @@ sealed interface UpdateStatus {
 fun AboutScreen(
     status: UpdateStatus,
     onCheck: () -> Unit,
-    onOpenReleases: () -> Unit,
     onUpdate: (Release) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -547,7 +549,7 @@ fun AboutScreen(
             }
             Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall)
             Text(
-                "Versi ${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_NUMBER})",
+                "Versi ${BuildConfig.VERSION_NAME}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -562,7 +564,7 @@ fun AboutScreen(
                             UpdateStatus.Checking -> "Memeriksa…"
                             UpdateStatus.Latest -> "Kamu sudah memakai versi terbaru."
                             UpdateStatus.Failed -> "Tidak bisa memeriksa. Cek koneksi internet lalu coba lagi."
-                            is UpdateStatus.Available -> "Versi baru tersedia: build ${status.release.build}."
+                            is UpdateStatus.Available -> "${versionLabel(status.release)} sudah tersedia."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -573,7 +575,6 @@ fun AboutScreen(
                             Text("Cek update")
                         }
                     }
-                    OutlinedButton(onClick = onOpenReleases, modifier = Modifier.fillMaxWidth()) { Text("Halaman rilis GitHub") }
                 }
             }
 

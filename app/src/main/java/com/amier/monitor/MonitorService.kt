@@ -13,6 +13,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -131,30 +132,9 @@ class MonitorService : Service() {
         return b.build()
     }
 
-    /**
-     * Ikon kecil status bar berisi angka kecepatan: angka besar di atas, satuan (KB/MB) di bawah.
-     * Warna putih; sistem yang mewarnai sesuai status bar.
-     */
     private fun speedIcon(bytesPerSec: Long): Icon {
         val size = (24 * resources.displayMetrics.density).toInt().coerceAtLeast(48)
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val (value, unit) = speedParts(bytesPerSec)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-        }
-        fun line(text: String, textSize: Float, baseline: Float) {
-            paint.textSize = textSize
-            paint.textScaleX = 1f
-            val w = paint.measureText(text)
-            if (w > size) paint.textScaleX = size / w
-            canvas.drawText(text, size / 2f, baseline, paint)
-        }
-        line(value, size * 0.72f, size * 0.60f)
-        line(unit, size * 0.40f, size * 0.98f)
-        return Icon.createWithBitmap(bmp)
+        return Icon.createWithBitmap(speedBitmap(size, bytesPerSec))
     }
 
     companion object {
@@ -163,6 +143,41 @@ class MonitorService : Service() {
         private const val NOTIF_ID = 1
         private const val ALERT_ID = 2
         private const val BOOT_ID = 3
+
+        /**
+         * Gambar ikon status bar berisi kecepatan: angka di atas (±54% tinggi), satuan KB/MB di bawah (±40%).
+         * Ukuran dihitung dari bentuk huruf sebenarnya (bukan ukuran huruf) supaya teks mengisi kotak sampai tepi.
+         * Warna putih; sistem yang mewarnai sesuai status bar.
+         */
+        fun speedBitmap(size: Int, bytesPerSec: Long): Bitmap {
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val (value, unit) = speedParts(bytesPerSec)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            }
+            val gap = size * 0.06f
+            val valueH = size * 0.54f
+            val bounds = Rect()
+            fun fit(text: String, top: Float, height: Float) {
+                paint.textScaleX = 1f
+                paint.textSize = 100f
+                paint.getTextBounds(text, 0, text.length, bounds)
+                paint.textSize = 100f * height / bounds.height().coerceAtLeast(1)
+                paint.getTextBounds(text, 0, text.length, bounds)
+                if (bounds.width() > size) {
+                    paint.textScaleX = size.toFloat() / bounds.width()
+                    paint.getTextBounds(text, 0, text.length, bounds)
+                }
+                val x = (size - bounds.width()) / 2f - bounds.left
+                val y = top + height - bounds.bottom
+                canvas.drawText(text, x, y, paint)
+            }
+            fit(value, 0f, valueH)
+            fit(unit, valueH + gap, size - valueH - gap)
+            return bmp
+        }
 
         /** Status service, untuk tombol Quick Settings. */
         @Volatile var running = false

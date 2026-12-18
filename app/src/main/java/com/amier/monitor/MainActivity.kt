@@ -141,7 +141,6 @@ class MainActivity : ComponentActivity() {
                     Screen.ABOUT -> AboutScreen(
                         status = updateStatus,
                         onCheck = ::checkUpdate,
-                        onOpenReleases = { openUrl(UpdateChecker.RELEASES_URL) },
                         onUpdate = { openUrl(it.apkUrl ?: it.pageUrl) },
                         onBack = { screen = Screen.SETTINGS },
                     )

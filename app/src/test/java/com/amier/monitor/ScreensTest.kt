@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -101,8 +103,9 @@ class ScreensTest {
     }
 
     @Test fun berandaTerangDenganKuotaDanUpdate() {
-        home(dark = false, quotaGb = 100f, update = Release(9, "Amier Monitor", "https://example.com", null))
+        home(dark = false, quotaGb = 100f, update = Release(9, "Amier Monitor 1.2.0 (build 9)", "https://example.com", null))
         rule.onNodeWithText("Versi baru tersedia").assertIsDisplayed()
+        rule.onNodeWithText("Versi 1.2.0").assertIsDisplayed()
         rule.onNodeWithText("Kuota paket: 72,1 GB dari 100 GB (72%)").assertIsDisplayed()
         shot("2-beranda-terang-kuota")
     }
@@ -149,11 +152,36 @@ class ScreensTest {
     @Test fun tentang() {
         rule.setContent {
             AppTheme(false) {
-                AboutScreen(status = UpdateStatus.Latest, onCheck = {}, onOpenReleases = {}, onUpdate = {}, onBack = {})
+                AboutScreen(status = UpdateStatus.Latest, onCheck = {}, onUpdate = {}, onBack = {})
             }
         }
         rule.onNodeWithText("By: Amier Cassanova").assertIsDisplayed()
         rule.onNodeWithText("Kamu sudah memakai versi terbaru.").assertIsDisplayed()
+        rule.onAllNodesWithText("build", substring = true, ignoreCase = true).assertCountEquals(0)
+        rule.onAllNodesWithText("Halaman rilis GitHub").assertCountEquals(0)
         shot("6-tentang")
+    }
+
+    /** Ikon status bar untuk beberapa kecepatan, digambar 1:1 lalu diperbesar 4× di atas latar gelap. */
+    @Test fun ikonStatusBar() {
+        val size = 72
+        val speeds = listOf(0L, 2_400_000L, 512_000L, 12_000_000L)
+        val out = Bitmap.createBitmap(size * 4 * speeds.size + 20 * (speeds.size + 1), size * 4 + 40, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(android.graphics.Color.rgb(17, 18, 20))
+        speeds.forEachIndexed { i, bps ->
+            val icon = MonitorService.speedBitmap(size, bps)
+            val big = Bitmap.createScaledBitmap(icon, size * 4, size * 4, true)
+            val x = 20f + i * (size * 4 + 20)
+            val frame = android.graphics.Paint().apply { color = android.graphics.Color.rgb(60, 60, 60); style = android.graphics.Paint.Style.STROKE }
+            c.drawRect(x, 20f, x + size * 4, 20f + size * 4, frame)
+            c.drawBitmap(big, x, 20f, null)
+            // Teks harus benar-benar tergambar (ada piksel putih).
+            var white = 0
+            for (px in 0 until size) for (py in 0 until size) if (android.graphics.Color.alpha(icon.getPixel(px, py)) > 128) white++
+            org.junit.Assert.assertTrue("Ikon $bps kosong", white > size * size / 20)
+        }
+        val dir = File("build/screenshots").apply { mkdirs() }
+        File(dir, "7-ikon-status-bar.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

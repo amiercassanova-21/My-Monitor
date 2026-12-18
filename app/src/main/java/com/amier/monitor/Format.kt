@@ -72,6 +72,9 @@ fun alertLevel(usedBytes: Long, quotaBytes: Long, lastAlerted: Int): Int? {
     return if (hit > lastAlerted) hit else null
 }
 
+/** Nomor versi dari judul rilis, mis. "Amier Monitor 1.1.0 (build 5)" → "1.1.0"; null bila tidak ada. */
+fun versionOf(title: String): String? = Regex("""\d+(\.\d+)+""").find(title)?.value
+
 /** Nomor build dari tag rilis GitHub "build-N"; null bila bentuknya lain. */
 fun buildNumberOf(tag: String): Int? = Regex("""build-(\d+)""").matchEntire(tag)?.groupValues?.get(1)?.toIntOrNull()
 
