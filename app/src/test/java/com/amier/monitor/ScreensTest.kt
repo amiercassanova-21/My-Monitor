@@ -88,7 +88,7 @@ class ScreensTest {
                     quotaGb = quotaGb,
                     update = update,
                     onOpenUsageAccess = {}, onOpenSettings = {}, onOpenHistory = {}, onUpdate = {},
-                    operatorCard = true, onShare = {},
+                    onShare = {},
                 )
             }
         }
@@ -96,7 +96,8 @@ class ScreensTest {
 
     @Test fun berandaGelap() {
         home(dark = true)
-        rule.onNodeWithText("Sisa kuota operator").assertIsDisplayed()
+        // Kartu cek kuota operator sudah dihapus (butuh aplikasi lain).
+        rule.onAllNodesWithText("Sisa kuota operator").assertCountEquals(0)
         rule.onNodeWithText("7,74 GB").assertIsDisplayed()
         rule.onNodeWithText("7 hari terakhir").assertIsDisplayed()
         rule.onNodeWithText("By: Amier Cassanova").assertIsDisplayed()
@@ -137,7 +138,7 @@ class ScreensTest {
         val state = SettingsState(
             themeMode = Prefs.THEME_DARK, cycleDay = 1, quotaGb = 100f, quotaAlertOn = true,
             pingOn = true, pingHost = "1.1.1.1", bgAlertOn = true, bgAlertMb = 500, weeklyOn = true,
-            floatOn = false, floatAllowed = false, speedTestOn = true, operatorCardOn = true,
+            floatOn = false, floatAllowed = false, speedTestOn = true,
             shareOn = true, publicIpOn = true, batteryFree = false,
         )
         rule.setContent {

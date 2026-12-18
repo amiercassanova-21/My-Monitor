@@ -231,7 +231,6 @@ class Prefs(ctx: Context) {
     var floatY: Int get() = sp.getInt("float_y", 160); set(v) = sp.edit().putInt("float_y", v).apply()
 
     var speedTestOn: Boolean get() = bool("speedtest_on", true); set(v) = setBool("speedtest_on", v)
-    var operatorCardOn: Boolean get() = bool("operator_card_on", true); set(v) = setBool("operator_card_on", v)
     var shareOn: Boolean get() = bool("share_on", true); set(v) = setBool("share_on", v)
     var publicIpOn: Boolean get() = bool("public_ip_on", true); set(v) = setBool("public_ip_on", v)
 

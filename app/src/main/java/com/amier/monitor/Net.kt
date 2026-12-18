@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -122,91 +123,142 @@ class NetReader(ctx: Context) {
 /** IP publik & penyedia internet saat ini. */
 data class PublicIp(val ip: String, val isp: String, val place: String)
 
-/** Ambil IP publik dari ipwho.is (gratis, tanpa kunci). Dipanggil dari thread latar; null bila gagal. */
-fun fetchPublicIp(): PublicIp? = try {
-    val c = URL("https://ipwho.is/?fields=success,ip,city,country,connection").openConnection() as HttpURLConnection
-    c.connectTimeout = 8000
-    c.readTimeout = 8000
-    val o = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-    c.disconnect()
-    if (!o.optBoolean("success")) null
-    else {
-        val conn = o.optJSONObject("connection")
-        val isp = conn?.optString("isp")?.takeIf { it.isNotBlank() } ?: conn?.optString("org") ?: "—"
-        val place = listOf(o.optString("city"), o.optString("country")).filter { it.isNotBlank() }.joinToString(", ")
-        PublicIp(o.optString("ip"), isp, place.ifEmpty { "—" })
+private const val UA = "Mozilla/5.0 (Linux; Android) AmierMonitor"
+
+private fun httpConn(url: String, timeoutMs: Int = 8000): HttpURLConnection =
+    (URL(url).openConnection() as HttpURLConnection).apply {
+        connectTimeout = timeoutMs
+        readTimeout = timeoutMs
+        setRequestProperty("User-Agent", UA)
     }
-} catch (e: Exception) {
-    null
+
+/** GET teks; melempar IOException berisi kode HTTP bila bukan 200. */
+private fun getText(url: String): String {
+    val c = httpConn(url)
+    try {
+        val code = c.responseCode
+        if (code != 200) throw IOException("HTTP $code")
+        return c.inputStream.bufferedReader().use { it.readText() }
+    } finally {
+        c.disconnect()
+    }
 }
 
-/** Tes kecepatan ke server Cloudflare. Setiap tahap dibatasi waktu agar kuota tidak terkuras. */
+/** Hasil IP publik: data, atau alasan gagal dari sumber terakhir. */
+data class IpResult(val ip: PublicIp?, val error: String?)
+
+/**
+ * Ambil IP publik dari beberapa sumber berurutan (cadangan bila satu gagal):
+ * Cloudflare /meta (IP + penyedia) → ipwho.is → Cloudflare trace (IP saja). Dipanggil dari thread latar.
+ */
+fun fetchPublicIp(): IpResult {
+    var error = "Tidak ada sumber yang menjawab"
+    val sources: List<() -> PublicIp?> = listOf(
+        {
+            val o = JSONObject(getText("https://speed.cloudflare.com/meta"))
+            val ip = o.optString("clientIp")
+            if (ip.isBlank()) null
+            else PublicIp(
+                ip,
+                o.optString("asOrganization").ifBlank { "—" },
+                listOf(o.optString("city"), o.optString("country")).filter { it.isNotBlank() }.joinToString(", ").ifEmpty { "—" },
+            )
+        },
+        {
+            val o = JSONObject(getText("https://ipwho.is/?fields=success,message,ip,city,country,connection"))
+            if (!o.optBoolean("success")) throw IOException(o.optString("message").ifBlank { "ditolak" })
+            val conn = o.optJSONObject("connection")
+            val isp = conn?.optString("isp")?.takeIf { it.isNotBlank() } ?: conn?.optString("org")?.takeIf { it.isNotBlank() } ?: "—"
+            val place = listOf(o.optString("city"), o.optString("country")).filter { it.isNotBlank() }.joinToString(", ")
+            PublicIp(o.optString("ip"), isp, place.ifEmpty { "—" })
+        },
+        {
+            val lines = getText("https://1.1.1.1/cdn-cgi/trace").lines().associate { it.substringBefore('=') to it.substringAfter('=', "") }
+            lines["ip"]?.takeIf { it.isNotBlank() }?.let { PublicIp(it, "—", lines["loc"]?.ifBlank { null } ?: "—") }
+        },
+    )
+    for (src in sources) {
+        try {
+            src()?.let { return IpResult(it, null) }
+        } catch (e: Exception) {
+            error = e.message ?: e.javaClass.simpleName
+        }
+    }
+    return IpResult(null, error)
+}
+
+/**
+ * Tes kecepatan ke server Cloudflare (speed.cloudflare.com, endpoint resmi /__down & /__up).
+ * Setiap tahap dibatasi ±8 detik agar kuota tidak terkuras; data dikirim/diunduh per potongan.
+ */
 object SpeedTest {
     private const val HOST = "speed.cloudflare.com"
     private const val PHASE_NANOS = 8_000_000_000L
+    private const val DOWN_CHUNK = 25_000_000
+    private const val UP_CHUNK = 2_000_000
+    private const val UP_MAX = 40_000_000L
 
-    /** Ping: nilai terkecil dari 5 sambungan TCP. */
-    suspend fun ping(): Long? {
-        val all = (1..5).mapNotNull { tcpPing("$HOST:443") }
-        return all.minOrNull()
-    }
+    /** Ping: nilai terkecil dari 5 sambungan TCP; null bila semua gagal (tidak menggagalkan tes). */
+    suspend fun ping(): Long? = (1..5).mapNotNull { tcpPing("$HOST:443") }.minOrNull()
 
-    /** Unduh selama ±8 detik; [onProgress] menerima Mbps sementara. */
+    /** Unduh selama ±8 detik; [onProgress] menerima Mbps sementara. Melempar IOException berisi alasan bila gagal. */
     suspend fun download(onProgress: (Double) -> Unit): Double = withContext(Dispatchers.IO) {
-        val c = URL("https://$HOST/__down?bytes=200000000").openConnection() as HttpURLConnection
-        c.connectTimeout = 10_000
-        c.readTimeout = 10_000
         val buf = ByteArray(64 * 1024)
         var total = 0L
         val start = System.nanoTime()
         var last = start
-        try {
-            c.inputStream.use { input ->
-                while (true) {
-                    coroutineContext.ensureActive()
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    total += n
-                    val now = System.nanoTime()
-                    if (now - last > 250_000_000L) { onProgress(mbps(total, now - start)); last = now }
-                    if (now - start > PHASE_NANOS) break
+        while (System.nanoTime() - start < PHASE_NANOS) {
+            val c = httpConn("https://$HOST/__down?bytes=$DOWN_CHUNK", 10_000)
+            try {
+                val code = c.responseCode
+                if (code != 200) throw IOException("Unduh: HTTP $code")
+                c.inputStream.use { input ->
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        val now = System.nanoTime()
+                        if (now - last > 250_000_000L) { onProgress(mbps(total, now - start)); last = now }
+                        if (now - start > PHASE_NANOS) break
+                    }
                 }
+            } finally {
+                c.disconnect()
             }
-        } finally {
-            c.disconnect()
         }
         mbps(total, System.nanoTime() - start)
     }
 
-    /** Unggah selama ±8 detik (maks. 50 MB); [onProgress] menerima Mbps sementara. */
+    /** Unggah selama ±8 detik (maks. 40 MB) per potongan 2 MB; [onProgress] menerima Mbps sementara. */
     suspend fun upload(onProgress: (Double) -> Unit): Double = withContext(Dispatchers.IO) {
-        val c = URL("https://$HOST/__up").openConnection() as HttpURLConnection
-        c.connectTimeout = 10_000
-        c.readTimeout = 15_000
-        c.requestMethod = "POST"
-        c.doOutput = true
-        c.setChunkedStreamingMode(64 * 1024)
-        c.setRequestProperty("Content-Type", "application/octet-stream")
         val buf = ByteArray(64 * 1024)
         var total = 0L
         val start = System.nanoTime()
-        var last = start
-        try {
-            c.outputStream.use { out ->
-                while (total < 50_000_000L) {
-                    coroutineContext.ensureActive()
-                    out.write(buf)
-                    total += buf.size
-                    val now = System.nanoTime()
-                    if (now - last > 250_000_000L) { onProgress(mbps(total, now - start)); last = now }
-                    if (now - start > PHASE_NANOS) break
+        while (System.nanoTime() - start < PHASE_NANOS && total < UP_MAX) {
+            coroutineContext.ensureActive()
+            val c = httpConn("https://$HOST/__up?bytes=$UP_CHUNK", 15_000)
+            try {
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.setFixedLengthStreamingMode(UP_CHUNK)
+                c.setRequestProperty("Content-Type", "application/octet-stream")
+                c.outputStream.use { out ->
+                    var left = UP_CHUNK
+                    while (left > 0) {
+                        val n = minOf(left, buf.size)
+                        out.write(buf, 0, n)
+                        left -= n
+                    }
                 }
+                val code = c.responseCode
+                if (code != 200) throw IOException("Unggah: HTTP $code")
+                total += UP_CHUNK
+                onProgress(mbps(total, System.nanoTime() - start))
+            } finally {
+                c.disconnect()
             }
-            val elapsed = System.nanoTime() - start
-            c.responseCode
-            mbps(total, elapsed)
-        } finally {
-            c.disconnect()
         }
+        mbps(total, System.nanoTime() - start)
     }
 }

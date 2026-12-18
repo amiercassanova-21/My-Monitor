@@ -10,10 +10,10 @@ import android.graphics.Typeface
 import androidx.core.content.FileProvider
 import java.io.File
 
-/** Gambar ringkasan pemakaian siklus ini (1080×1350), siap dibagikan ke WhatsApp/status. */
+/** Gambar ringkasan pemakaian siklus ini (1080×1350, tanpa daftar aplikasi), siap dibagikan ke WhatsApp/status. */
 object ShareCard {
 
-    fun render(snap: Snapshot, topApps: List<AppUsage>): Bitmap {
+    fun render(snap: Snapshot): Bitmap {
         val w = 1080
         val h = 1350
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -50,14 +50,6 @@ object ShareCard {
         text("WiFi", 90f, 660f, 40f, violet, bold)
         text(formatBytes(snap.cycle.wifi), w - 90f, 660f, 40f, white, bold, Paint.Align.RIGHT)
 
-        if (topApps.isNotEmpty()) {
-            text("Aplikasi terboros", 90f, 800f, 40f, muted)
-            topApps.take(3).forEachIndexed { i, a ->
-                val y = 880f + i * 80f
-                text("${i + 1}. ${a.name.take(26)}", 90f, y, 42f, white)
-                text(formatBytes(a.usage.total), w - 90f, y, 42f, white, bold, Paint.Align.RIGHT)
-            }
-        }
         text("By: Amier Cassanova", w / 2f, h - 90f, 34f, muted, align = Paint.Align.CENTER)
         return bmp
     }

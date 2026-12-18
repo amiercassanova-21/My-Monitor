@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.dp
 /** Status IP publik di tab Jaringan. */
 sealed interface IpState {
     data object Loading : IpState
-    data object Failed : IpState
+    data class Failed(val reason: String) : IpState
     data class Ready(val ip: PublicIp) : IpState
 }
 
@@ -89,7 +89,7 @@ fun NetworkScreen(
                         }
                         when (ip) {
                             IpState.Loading -> KeyValue("Status", "Memuat…")
-                            IpState.Failed -> KeyValue("Status", "Gagal dimuat")
+                            is IpState.Failed -> KeyValue("Gagal dimuat", ip.reason)
                             is IpState.Ready -> {
                                 KeyValue("Alamat IP", ip.ip.ip)
                                 KeyValue("Penyedia", ip.ip.isp)

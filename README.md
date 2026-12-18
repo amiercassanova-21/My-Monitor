@@ -10,7 +10,7 @@ Aplikasi Android untuk memantau pemakaian data dan kecepatan jaringan.
 - Tab **Jaringan**: kekuatan sinyal, VPN, ping, IP publik, dan **kunci jaringan** (Info radio)
 - **Ping live** di notifikasi, **tes kecepatan**, **speed meter melayang**
 - Peringatan **aplikasi boros** di latar belakang & **ringkasan mingguan**
-- Pintasan **sisa kuota operator** (Cassanova Kuota) & **bagikan ringkasan** sebagai gambar
+- **Bagikan ringkasan** pemakaian sebagai gambar
 - Cek update langsung dari aplikasi
 - Setiap fitur bisa dinyalakan/dimatikan di Pengaturan
 

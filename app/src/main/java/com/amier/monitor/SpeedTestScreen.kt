@@ -35,7 +35,7 @@ sealed interface TestState {
     data object Idle : TestState
     data class Running(val phase: String, val ping: Long?, val down: Double?, val up: Double?, val live: Double) : TestState
     data class Done(val result: SpeedResult) : TestState
-    data object Failed : TestState
+    data class Failed(val reason: String) : TestState
 }
 
 @Composable
@@ -61,7 +61,7 @@ fun SpeedTestScreen(
                     val (label, big) = when (state) {
                         is TestState.Running -> state.phase to formatMbps(state.live)
                         is TestState.Done -> "Unduh" to formatMbps(state.result.down)
-                        TestState.Failed -> "Tes gagal" to "—"
+                        is TestState.Failed -> "Tes gagal" to "—"
                         TestState.Idle -> "Siap" to "—"
                     }
                     Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -84,6 +84,15 @@ fun SpeedTestScreen(
                         OutlinedButton(onClick = onStop, modifier = Modifier.fillMaxWidth()) { Text("Hentikan") }
                     } else {
                         Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) { Text("Mulai tes") }
+                    }
+                    if (state is TestState.Failed) {
+                        Text(
+                            "Alasan: ${state.reason}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
                     }
                     if (onCellular) {
                         Text(

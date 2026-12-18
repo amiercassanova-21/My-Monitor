@@ -231,8 +231,6 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit,
     onUpdate: (Release) -> Unit,
-    operatorCard: Boolean = false,
-    onOpenOperator: () -> Unit = {},
     onShare: (() -> Unit)? = null,
     insets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
 ) {
@@ -267,7 +265,6 @@ fun HomeScreen(
                 SpeedStrip(speed)
                 TodayCard(snap, quotaGb)
                 WeekCard(week, onOpenHistory)
-                if (operatorCard) OperatorCard(onOpenOperator)
             }
             // Kredit menempel di bagian paling bawah layar.
             Credit()
@@ -397,23 +394,6 @@ private fun WeekCard(week: List<DayUsage>, onOpenHistory: () -> Unit) {
     }
 }
 
-@Composable
-private fun OperatorCard(onOpen: () -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
-        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Sisa kuota operator", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Cek sisa kuota XL/AXIS di Cassanova Kuota",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        }
-    }
-}
-
 // ───────────────────────────── Pengaturan ─────────────────────────────
 
 /** Nilai setelan yang ditampilkan di layar Pengaturan (dibaca ulang dari Prefs setiap kali berubah). */
@@ -430,7 +410,6 @@ data class SettingsState(
     val floatOn: Boolean,
     val floatAllowed: Boolean,
     val speedTestOn: Boolean,
-    val operatorCardOn: Boolean,
     val shareOn: Boolean,
     val publicIpOn: Boolean,
     val batteryFree: Boolean,
@@ -449,7 +428,6 @@ sealed interface SettingChange {
     data class Weekly(val on: Boolean) : SettingChange
     data class Floating(val on: Boolean) : SettingChange
     data class SpeedTestTab(val on: Boolean) : SettingChange
-    data class OperatorCard(val on: Boolean) : SettingChange
     data class ShareOn(val on: Boolean) : SettingChange
     data class PublicIpOn(val on: Boolean) : SettingChange
 }
@@ -515,9 +493,6 @@ fun SettingsScreen(
                     if (it && !state.floatAllowed) onOpenOverlayPermission()
                 }
                 SwitchRow("Tab Tes kecepatan", "Uji unduh, unggah, dan ping", state.speedTestOn) { onChange(SettingChange.SpeedTestTab(it)) }
-                SwitchRow("Kartu sisa kuota operator", "Pintasan ke Cassanova Kuota di beranda", state.operatorCardOn) {
-                    onChange(SettingChange.OperatorCard(it))
-                }
                 SwitchRow("Tombol bagikan ringkasan", "Gambar pemakaian bulan ini untuk WhatsApp/status", state.shareOn) {
                     onChange(SettingChange.ShareOn(it))
                 }

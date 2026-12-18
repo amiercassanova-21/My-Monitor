@@ -91,7 +91,6 @@ class MainActivity : ComponentActivity() {
         floatOn = prefs.floatOn,
         floatAllowed = Settings.canDrawOverlays(this),
         speedTestOn = prefs.speedTestOn,
-        operatorCardOn = prefs.operatorCardOn,
         shareOn = prefs.shareOn,
         publicIpOn = prefs.publicIpOn,
         batteryFree = batteryFree,
@@ -209,8 +208,6 @@ class MainActivity : ComponentActivity() {
                 onOpenSettings = { pages.add(Page.SETTINGS) },
                 onOpenHistory = { tab = Tab.HISTORY },
                 onUpdate = { openUrl(it.apkUrl ?: it.pageUrl) },
-                operatorCard = s.operatorCardOn,
-                onOpenOperator = ::openOperator,
                 onShare = if (s.shareOn) ::shareSummary else null,
                 insets = noInsets,
             )
@@ -300,7 +297,6 @@ class MainActivity : ComponentActivity() {
             is SettingChange.Weekly -> prefs.weeklyOn = c.on
             is SettingChange.Floating -> { prefs.floatOn = c.on; MonitorService.refreshTile(this) }
             is SettingChange.SpeedTestTab -> prefs.speedTestOn = c.on
-            is SettingChange.OperatorCard -> prefs.operatorCardOn = c.on
             is SettingChange.ShareOn -> prefs.shareOn = c.on
             is SettingChange.PublicIpOn -> prefs.publicIpOn = c.on
         }
@@ -311,7 +307,7 @@ class MainActivity : ComponentActivity() {
         ip = IpState.Loading
         lifecycleScope.launch {
             val r = withContext(Dispatchers.IO) { fetchPublicIp() }
-            ip = if (r != null) IpState.Ready(r) else IpState.Failed
+            ip = r.ip?.let { IpState.Ready(it) } ?: IpState.Failed(r.error ?: "Tidak diketahui")
         }
     }
 
@@ -320,7 +316,8 @@ class MainActivity : ComponentActivity() {
         testJob = lifecycleScope.launch {
             try {
                 testState = TestState.Running("Ping", null, null, null, 0.0)
-                val p = SpeedTest.ping() ?: error("ping gagal")
+                // Ping gagal (mis. port diblokir) tidak menggagalkan tes; ditulis 0.
+                val p = SpeedTest.ping() ?: 0L
                 testState = TestState.Running("Unduh", p, null, null, 0.0)
                 val d = SpeedTest.download { v -> testState = TestState.Running("Unduh", p, null, null, v) }
                 testState = TestState.Running("Unggah", p, d, null, 0.0)
@@ -333,7 +330,7 @@ class MainActivity : ComponentActivity() {
                 testState = TestState.Idle
                 throw e
             } catch (e: Exception) {
-                testState = TestState.Failed
+                testState = TestState.Failed(e.message ?: e.javaClass.simpleName)
             }
         }
     }
@@ -341,26 +338,12 @@ class MainActivity : ComponentActivity() {
     private fun shareSummary() {
         val s = snap ?: return
         lifecycleScope.launch {
-            val bmp = withContext(Dispatchers.IO) {
-                val apps = reader.perApp(s.cycleFrom, LocalDate.now()).filter { it.pkg != null }
-                ShareCard.render(s, apps)
-            }
+            val bmp = withContext(Dispatchers.Default) { ShareCard.render(s) }
             try {
                 ShareCard.share(this@MainActivity, bmp)
             } catch (e: Exception) {
                 Toast.makeText(this@MainActivity, "Tidak bisa membagikan gambar", Toast.LENGTH_SHORT).show()
             }
-        }
-    }
-
-    /** Buka Cassanova Kuota bila terpasang; bila belum, buka halaman unduhannya. */
-    private fun openOperator() {
-        val launch = packageManager.getLaunchIntentForPackage(CASSANOVA_KUOTA)
-        if (launch != null) {
-            startActivity(launch)
-        } else {
-            Toast.makeText(this, "Cassanova Kuota belum terpasang", Toast.LENGTH_SHORT).show()
-            openUrl("https://github.com/amiercassanova-21/cassanova-kuota/releases")
         }
     }
 
@@ -442,9 +425,5 @@ class MainActivity : ComponentActivity() {
         } catch (e: ActivityNotFoundException) {
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
-    }
-
-    private companion object {
-        const val CASSANOVA_KUOTA = "id.cassanova.cekkuota"
     }
 }
