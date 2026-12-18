@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Amier Monitor</string>
+    <string name="channel_name">Pemantau kecepatan &amp; pemakaian</string>
+    <string name="channel_desc">Notifikasi menetap berisi kecepatan jaringan dan pemakaian data</string>
+    <string name="notif_no_access">Buka aplikasi untuk mengizinkan Akses penggunaan</string>
+</resources>

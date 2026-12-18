@@ -1,0 +1,101 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
+      HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Unit test
+        run: gradle :app:testDebugUnitTest --stacktrace
+
+      - name: Siapkan keystore
+        if: env.HAS_KEYSTORE == 'true'
+        run: |
+          echo '${{ secrets.KEYSTORE_BASE64 }}' | base64 -d > $RUNNER_TEMP/release.p12
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/release.p12" >> $GITHUB_ENV
+          echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> $GITHUB_ENV
+
+      - name: Build APK
+        run: gradle :app:assembleRelease --stacktrace
+
+      - name: Siapkan file APK
+        id: apk
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          NAME="AmierMonitor-${VERSION}-b${BUILD_NUMBER}.apk"
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk "out/$NAME"
+          SHA=$(sha256sum "out/$NAME" | cut -d' ' -f1)
+          echo "name=$NAME" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "sha=$SHA" >> $GITHUB_OUTPUT
+
+      # Selalu tersedia di tab Actions (unduh perlu login GitHub), juga saat keystore belum diisi.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: out/${{ steps.apk.outputs.name }}
+
+      # Rilis hanya bila keystore diisi: APK dari kunci debug CI berubah tiap build, tidak bisa dipasang menimpa.
+      - name: Rilis build-${{ github.run_number }}
+        if: env.HAS_KEYSTORE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<NOTES
+          **Amier Monitor ${{ steps.apk.outputs.version }}** (build ${BUILD_NUMBER})
+
+          Perubahan: $(git log -1 --format=%s)
+
+          SHA-256: \`${{ steps.apk.outputs.sha }}\`
+
+          By: Amier Cassanova
+          NOTES
+          gh release create "build-${BUILD_NUMBER}" "out/${{ steps.apk.outputs.name }}" \
+            --title "Amier Monitor ${{ steps.apk.outputs.version }} (build ${BUILD_NUMBER})" \
+            --notes-file notes.md --latest
+
+      # Kirim APK + catatan ke channel Telegram. Dilewati bila secret TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID belum diisi.
+      # Gagal kirim tidak membatalkan rilis (rilis GitHub sudah jadi di langkah sebelumnya).
+      - name: Kirim ke channel Telegram
+        if: env.HAS_KEYSTORE == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TITLE: "<b>Amier Monitor ${{ steps.apk.outputs.version }}</b> (build ${{ github.run_number }})"
+          TAGS: "#AmierMonitor"
+          DL_BASE: https://github.com/${{ github.repository }}/releases/download/build-${{ github.run_number }}
+        run: |
+          # Daftar perubahan: judul commit sejak rilis sebelumnya (maks. 10 terakhir).
+          PREV=$(gh api "repos/${{ github.repository }}/releases?per_page=5" --jq '[.[].tag_name | select(. != "build-${{ github.run_number }}")][0]' || true)
+          BODY=$( [ -n "$PREV" ] && gh api "repos/${{ github.repository }}/compare/$PREV...${{ github.sha }}" --jq '.commits[].commit.message | split("\n")[0] | "• " + .' | tail -10 || true)
+          [ -n "$BODY" ] || BODY="• $(git log -1 --format=%s)"
+          export BODY
+          bash .github/telegram-send.sh "out/${{ steps.apk.outputs.name }}"
