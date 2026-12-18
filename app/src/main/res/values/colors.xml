@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_bg">#FF0F766E</color>
+    <color name="widget_bg">#F2FFFFFF</color>
+    <color name="widget_text">#FF1B1C1C</color>
+    <color name="widget_sub">#FF5F6463</color>
+    <color name="widget_mobile">#FF0F766E</color>
+    <color name="widget_wifi">#FF5B4FC4</color>
+</resources>

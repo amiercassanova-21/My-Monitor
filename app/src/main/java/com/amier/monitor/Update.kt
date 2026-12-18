@@ -1,0 +1,66 @@
+package com.amier.monitor
+
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Rilis terbaru di GitHub. [apkUrl] null bila rilis tidak punya file APK. */
+data class Release(val build: Int, val title: String, val pageUrl: String, val apkUrl: String?)
+
+object UpdateChecker {
+    const val REPO = "amiercassanova-21/My-Monitor"
+    const val RELEASES_URL = "https://github.com/$REPO/releases"
+    private const val INTERVAL_MS = 6 * 60 * 60 * 1000L
+
+    /** Ambil rilis terbaru. Dipanggil dari thread latar; null bila gagal (tanpa internet, dsb.). */
+    fun latest(): Release? = try {
+        val conn = URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection
+        conn.connectTimeout = 10_000
+        conn.readTimeout = 10_000
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        conn.disconnect()
+        parse(body)
+    } catch (e: Exception) {
+        null
+    }
+
+    fun parse(json: String): Release? {
+        val o = JSONObject(json)
+        val build = buildNumberOf(o.optString("tag_name")) ?: return null
+        val assets = o.optJSONArray("assets")
+        var apk: String? = null
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val url = assets.getJSONObject(i).optString("browser_download_url")
+                if (url.endsWith(".apk")) { apk = url; break }
+            }
+        }
+        return Release(build, o.optString("name"), o.optString("html_url", RELEASES_URL), apk)
+    }
+
+    /** Rilis yang lebih baru dari aplikasi ini, atau null. Cek otomatis paling sering tiap 6 jam kecuali [force]. */
+    fun newer(prefs: Prefs, force: Boolean = false): Release? {
+        val now = System.currentTimeMillis()
+        if (!force && now - prefs.lastUpdateCheck < INTERVAL_MS) return null
+        val r = latest() ?: return null
+        prefs.lastUpdateCheck = now
+        return r.takeIf { it.build > BuildConfig.BUILD_NUMBER }
+    }
+}
+
+/** Catatan perubahan per versi (terbaru di atas). */
+val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "1.1.0" to listOf(
+        "Beranda baru: kartu ringkasan hari ini, bulan ini, dan grafik 7 hari",
+        "Riwayat pemakaian per tanggal dan per aplikasi",
+        "Batas kuota paket dengan peringatan 50%, 75%, 90%, dan 100%",
+        "Widget layar utama dan tombol cepat (Quick Settings)",
+        "Angka kecepatan di status bar lebih besar",
+        "Kecepatan WiFi saat VPN aktif tidak lagi terhitung dobel (Android 12+)",
+        "Cek update langsung dari aplikasi dan halaman Tentang",
+    ),
+    "1.0.0" to listOf(
+        "Rilis pertama: pemakaian seluler & WiFi, notifikasi menetap, kecepatan di status bar",
+    ),
+)

@@ -42,6 +42,36 @@ class FormatTest {
         assertEquals("1,0 KB/s", formatSpeed(1_000))
         assertEquals("512 KB/s", formatSpeed(512_000))
         assertEquals("2,4 MB/s", formatSpeed(2_400_000))
-        assertEquals("2,4" to "MB/s", speedParts(2_400_000))
+        assertEquals("2,4" to "MB", speedParts(2_400_000))
+        assertEquals("512" to "KB", speedParts(512_000))
+        assertEquals("0" to "KB", speedParts(10))
+    }
+
+    @Test fun rentangRiwayat() {
+        val today = d("2026-12-18")
+        assertEquals(d("2026-12-01") to today, rangeDates(Range.CYCLE, today, 1))
+        assertEquals(d("2026-11-19") to today, rangeDates(Range.DAYS30, today, 1))
+        assertEquals(d("2026-11-01") to d("2026-11-30"), rangeDates(Range.PREV_CYCLE, today, 1))
+        assertEquals(d("2026-10-20") to d("2026-11-19"), rangeDates(Range.PREV_CYCLE, today, 20))
+    }
+
+    @Test fun peringatanKuota() {
+        val q = 100L
+        assertEquals(null, alertLevel(49, q, 0))
+        assertEquals(50, alertLevel(50, q, 0))
+        assertEquals(null, alertLevel(60, q, 50))
+        assertEquals(90, alertLevel(95, q, 50))
+        assertEquals(100, alertLevel(130, q, 90))
+        assertEquals(null, alertLevel(130, q, 100))
+        assertEquals(null, alertLevel(130, 0, 0))
+    }
+
+    @Test fun nomorBuildDanKuota() {
+        assertEquals(12, buildNumberOf("build-12"))
+        assertEquals(null, buildNumberOf("v1.0.0"))
+        assertEquals(100_000_000_000L, quotaBytesOf(100f))
+        assertEquals(12.5f, parseGb("12,5"))
+        assertEquals(0f, parseGb("abc"))
+        assertEquals(0f, parseGb(""))
     }
 }

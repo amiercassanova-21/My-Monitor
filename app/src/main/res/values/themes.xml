@@ -3,5 +3,4 @@
     <style name="Theme.Monitor" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#FFF7F9F8</item>
     </style>
-    <color name="ic_bg">#FF0F766E</color>
 </resources>

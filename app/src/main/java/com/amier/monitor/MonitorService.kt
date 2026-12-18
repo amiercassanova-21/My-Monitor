@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -16,6 +17,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.IBinder
+import android.service.quicksettings.TileService
 import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +30,7 @@ import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Service menetap: notifikasi pemakaian + angka kecepatan di status bar, diperbarui tiap detik. */
+/** Service menetap: notifikasi pemakaian + angka kecepatan di status bar + widget, diperbarui tiap detik. */
 class MonitorService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loop: Job? = null
@@ -39,20 +41,21 @@ class MonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         nm = getSystemService(NotificationManager::class.java)
-        val ch = NotificationChannel(CHANNEL, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW)
-        ch.description = getString(R.string.channel_desc)
-        ch.setShowBadge(false)
-        nm.createNotificationChannel(ch)
+        createChannels(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         ServiceCompat.startForeground(this, NOTIF_ID, build(Speed(0, 0), null), type)
+        running = true
+        refreshTile(this)
         if (loop == null) loop = scope.launch { run() }
         return START_STICKY
     }
 
     override fun onDestroy() {
+        running = false
+        refreshTile(this)
         scope.cancel()
         super.onDestroy()
     }
@@ -66,22 +69,49 @@ class MonitorService : Service() {
         while (scope.isActive) {
             val speed = meter.sample()
             // Query NetworkStatsManager cukup tiap 30 detik (lebih berat daripada TrafficStats).
-            if (tick % 30 == 0 && reader.hasAccess()) snap = reader.read(prefs.cycleDay)
+            if (tick % 30 == 0 && reader.hasAccess()) {
+                val s = reader.read(prefs.cycleDay)
+                snap = s
+                checkQuota(prefs, s)
+            }
             nm.notify(NOTIF_ID, build(speed, snap))
+            if (tick % 5 == 0) UsageWidget.update(this, snap, speed)
             tick++
             delay(1000)
         }
     }
 
+    /** Kirim peringatan saat pemakaian seluler siklus ini melewati 50/75/90/100% kuota paket. */
+    private fun checkQuota(prefs: Prefs, snap: Snapshot) {
+        val quota = quotaBytesOf(prefs.quotaGb)
+        val cycle = snap.cycleFrom.toString()
+        if (prefs.alertCycle != cycle) {
+            prefs.alertCycle = cycle
+            prefs.alertedLevel = 0
+        }
+        val level = alertLevel(snap.cycle.mobile, quota, prefs.alertedLevel) ?: return
+        prefs.alertedLevel = level
+        val title = if (level >= 100) "Kuota seluler habis (100%)" else "Kuota seluler terpakai $level%"
+        val text = "${formatBytes(snap.cycle.mobile)} dari ${formatBytes(quota)} sejak ${dateShort(snap)}"
+        val n = Notification.Builder(this, CHANNEL_ALERT)
+            .setSmallIcon(R.drawable.ic_tile)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(openApp(this))
+            .setAutoCancel(true)
+            .build()
+        nm.notify(ALERT_ID, n)
+    }
+
+    private fun dateShort(snap: Snapshot) =
+        snap.cycleFrom.format(DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("id-ID")))
+
     private fun build(speed: Speed, snap: Snapshot?): Notification {
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
-        )
         val title = "↓ ${formatSpeed(speed.down)}   ↑ ${formatSpeed(speed.up)}"
         val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(speedIcon(speed.total))
             .setContentTitle(title)
-            .setContentIntent(open)
+            .setContentIntent(openApp(this))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -93,16 +123,18 @@ class MonitorService : Service() {
         } else {
             val t = snap.today
             val c = snap.cycle
-            val since = snap.cycleFrom.format(DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("id-ID")))
             val today = "Hari ini · Seluler ${formatBytes(t.mobile)} · WiFi ${formatBytes(t.wifi)}"
-            val month = "Bulan ini (sejak $since) · Seluler ${formatBytes(c.mobile)} · WiFi ${formatBytes(c.wifi)}"
+            val month = "Bulan ini (sejak ${dateShort(snap)}) · Seluler ${formatBytes(c.mobile)} · WiFi ${formatBytes(c.wifi)}"
             b.setContentText(today)
             b.setStyle(Notification.BigTextStyle().bigText("$today\n$month"))
         }
         return b.build()
     }
 
-    /** Ikon kecil status bar berisi angka kecepatan (2 baris: angka & satuan). Warna putih; sistem yang mewarnai. */
+    /**
+     * Ikon kecil status bar berisi angka kecepatan: angka besar di atas, satuan (KB/MB) di bawah.
+     * Warna putih; sistem yang mewarnai sesuai status bar.
+     */
     private fun speedIcon(bytesPerSec: Long): Icon {
         val size = (24 * resources.displayMetrics.density).toInt().coerceAtLeast(48)
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -120,25 +152,71 @@ class MonitorService : Service() {
             if (w > size) paint.textScaleX = size / w
             canvas.drawText(text, size / 2f, baseline, paint)
         }
-        line(value, size * 0.58f, size * 0.54f)
-        line(unit, size * 0.38f, size * 0.96f)
+        line(value, size * 0.72f, size * 0.60f)
+        line(unit, size * 0.40f, size * 0.98f)
         return Icon.createWithBitmap(bmp)
     }
 
     companion object {
-        private const val CHANNEL = "monitor"
+        const val CHANNEL = "monitor"
+        const val CHANNEL_ALERT = "peringatan"
         private const val NOTIF_ID = 1
+        private const val ALERT_ID = 2
+        private const val BOOT_ID = 3
 
-        fun start(ctx: Context) {
-            try {
-                ctx.startForegroundService(Intent(ctx, MonitorService::class.java))
-            } catch (e: Exception) {
-                // Mis. dilarang sistem saat app di latar belakang: akan jalan lagi saat app dibuka.
-            }
+        /** Status service, untuk tombol Quick Settings. */
+        @Volatile var running = false
+
+        fun createChannels(ctx: Context) {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            val ch = NotificationChannel(CHANNEL, ctx.getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW)
+            ch.description = ctx.getString(R.string.channel_desc)
+            ch.setShowBadge(false)
+            val alert = NotificationChannel(CHANNEL_ALERT, "Peringatan kuota", NotificationManager.IMPORTANCE_HIGH)
+            alert.description = "Pemberitahuan saat pemakaian seluler mendekati atau melewati kuota paket"
+            nm.createNotificationChannels(listOf(ch, alert))
+        }
+
+        fun openApp(ctx: Context): PendingIntent = PendingIntent.getActivity(
+            ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        /** true bila service berhasil diminta jalan. */
+        fun start(ctx: Context): Boolean = try {
+            ctx.startForegroundService(Intent(ctx, MonitorService::class.java))
+            true
+        } catch (e: Exception) {
+            // Mis. dilarang sistem saat app di latar belakang.
+            false
         }
 
         fun stop(ctx: Context) {
             ctx.stopService(Intent(ctx, MonitorService::class.java))
+        }
+
+        /** Dipakai bila sistem menolak menyalakan service (mis. setelah reboot): user cukup mengetuk notifikasi. */
+        fun notifyTapToStart(ctx: Context) {
+            createChannels(ctx)
+            val n = Notification.Builder(ctx, CHANNEL_ALERT)
+                .setSmallIcon(R.drawable.ic_tile)
+                .setContentTitle("Pemantau belum aktif")
+                .setContentText("Ketuk untuk menyalakan Amier Monitor")
+                .setContentIntent(openApp(ctx))
+                .setAutoCancel(true)
+                .build()
+            try {
+                ctx.getSystemService(NotificationManager::class.java).notify(BOOT_ID, n)
+            } catch (e: SecurityException) {
+                // Izin notifikasi belum diberikan.
+            }
+        }
+
+        fun refreshTile(ctx: Context) {
+            try {
+                TileService.requestListeningState(ctx, ComponentName(ctx, MonitorTile::class.java))
+            } catch (e: Exception) {
+                // Tile belum ditambahkan user.
+            }
         }
     }
 }

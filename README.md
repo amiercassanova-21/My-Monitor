@@ -4,7 +4,10 @@ Aplikasi Android untuk memantau pemakaian data dan kecepatan jaringan.
 
 - Pemakaian **hari ini** dan **bulan ini** (mengikuti tanggal reset paket), dipisah **seluler** dan **WiFi**
 - Angka **kecepatan live** di status bar + notifikasi menetap berisi ringkasan pemakaian
-- Estimasi **biaya seluler** (opsional, isi harga per GB)
+- **Riwayat** per tanggal dan per aplikasi (Siklus ini / 30 hari / Siklus lalu)
+- **Batas kuota paket** dengan peringatan 50%, 75%, 90%, dan 100%
+- **Widget** layar utama dan **tombol cepat** (Quick Settings)
+- Cek update langsung dari aplikasi
 
 Angka pemakaian diambil dari `NetworkStatsManager`, sumber yang sama dengan Setelan → Penggunaan data.
 
