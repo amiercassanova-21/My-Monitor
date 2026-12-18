@@ -67,13 +67,13 @@ class MonitorService : Service() {
             val speed = meter.sample()
             // Query NetworkStatsManager cukup tiap 30 detik (lebih berat daripada TrafficStats).
             if (tick % 30 == 0 && reader.hasAccess()) snap = reader.read(prefs.cycleDay)
-            nm.notify(NOTIF_ID, build(speed, snap, prefs.pricePerGb))
+            nm.notify(NOTIF_ID, build(speed, snap))
             tick++
             delay(1000)
         }
     }
 
-    private fun build(speed: Speed, snap: Snapshot?, pricePerGb: Long = 0): Notification {
+    private fun build(speed: Speed, snap: Snapshot?): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
@@ -95,8 +95,7 @@ class MonitorService : Service() {
             val c = snap.cycle
             val since = snap.cycleFrom.format(DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("id-ID")))
             val today = "Hari ini · Seluler ${formatBytes(t.mobile)} · WiFi ${formatBytes(t.wifi)}"
-            var month = "Bulan ini (sejak $since) · Seluler ${formatBytes(c.mobile)} · WiFi ${formatBytes(c.wifi)}"
-            if (pricePerGb > 0) month += "\nEstimasi biaya seluler bulan ini ${formatRupiah(costOf(c.mobile, pricePerGb))}"
+            val month = "Bulan ini (sejak $since) · Seluler ${formatBytes(c.mobile)} · WiFi ${formatBytes(c.wifi)}"
             b.setContentText(today)
             b.setStyle(Notification.BigTextStyle().bigText("$today\n$month"))
         }

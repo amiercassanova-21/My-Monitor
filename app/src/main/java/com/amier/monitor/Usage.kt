@@ -109,8 +109,22 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("cycle_day", 1).coerceIn(1, 31)
         set(v) = sp.edit().putInt("cycle_day", v.coerceIn(1, 31)).apply()
 
-    /** Harga per GB untuk estimasi biaya seluler; 0 = fitur biaya mati. */
-    var pricePerGb: Long
-        get() = sp.getLong("price_per_gb", 0L)
-        set(v) = sp.edit().putLong("price_per_gb", v.coerceAtLeast(0)).apply()
+    /** Tata letak beranda: LAYOUT_COLUMNS (bawaan), LAYOUT_TABS, LAYOUT_RING. */
+    var layout: String
+        get() = sp.getString("layout", LAYOUT_COLUMNS) ?: LAYOUT_COLUMNS
+        set(v) = sp.edit().putString("layout", v).apply()
+
+    /** Mode warna: THEME_SYSTEM (bawaan), THEME_LIGHT, THEME_DARK. */
+    var themeMode: String
+        get() = sp.getString("theme", THEME_SYSTEM) ?: THEME_SYSTEM
+        set(v) = sp.edit().putString("theme", v).apply()
+
+    companion object {
+        const val LAYOUT_COLUMNS = "kolom"
+        const val LAYOUT_TABS = "tab"
+        const val LAYOUT_RING = "cincin"
+        const val THEME_SYSTEM = "sistem"
+        const val THEME_LIGHT = "terang"
+        const val THEME_DARK = "gelap"
+    }
 }

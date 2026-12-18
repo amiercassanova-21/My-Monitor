@@ -1,6 +1,5 @@
 package com.amier.monitor
 
-import java.text.NumberFormat
 import java.time.LocalDate
 import java.util.Locale
 
@@ -48,12 +47,3 @@ fun speedParts(bytesPerSec: Long): Pair<String, String> {
     val text = if (v < 10) String.format(ID, "%.1f", v) else String.format(ID, "%.0f", v)
     return text to u
 }
-
-/** Rupiah tanpa desimal, contoh: Rp12.345. */
-fun formatRupiah(value: Double): String {
-    val f = NumberFormat.getIntegerInstance(ID)
-    return "Rp" + f.format(Math.round(value))
-}
-
-/** Estimasi biaya seluler: harga per GB (1 GB = 1.000.000.000 B). */
-fun costOf(mobileBytes: Long, pricePerGb: Long): Double = mobileBytes / 1e9 * pricePerGb

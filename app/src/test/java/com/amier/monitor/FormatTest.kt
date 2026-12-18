@@ -44,10 +44,4 @@ class FormatTest {
         assertEquals("2,4 MB/s", formatSpeed(2_400_000))
         assertEquals("2,4" to "MB/s", speedParts(2_400_000))
     }
-
-    @Test fun biayaDanRupiah() {
-        assertEquals(5000.0, costOf(1_000_000_000, 5000), 0.001)
-        assertEquals("Rp12.345", formatRupiah(12_345.4))
-        assertEquals("Rp2.500", formatRupiah(costOf(500_000_000, 5000)))
-    }
 }
