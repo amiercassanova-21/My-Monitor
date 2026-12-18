@@ -1,0 +1,137 @@
+package com.amier.monitor
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/** Status tes kecepatan. */
+sealed interface TestState {
+    data object Idle : TestState
+    data class Running(val phase: String, val ping: Long?, val down: Double?, val up: Double?, val live: Double) : TestState
+    data class Done(val result: SpeedResult) : TestState
+    data object Failed : TestState
+}
+
+@Composable
+fun SpeedTestScreen(
+    state: TestState,
+    onCellular: Boolean,
+    history: List<SpeedResult>,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    insets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
+) {
+    Scaffold(contentWindowInsets = insets, topBar = { BackBar("Tes kecepatan", null) }) { pad ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(pad)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val (label, big) = when (state) {
+                        is TestState.Running -> state.phase to formatMbps(state.live)
+                        is TestState.Done -> "Unduh" to formatMbps(state.result.down)
+                        TestState.Failed -> "Tes gagal" to "—"
+                        TestState.Idle -> "Siap" to "—"
+                    }
+                    Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(big, style = MaterialTheme.typography.displayMedium.merge(Tnum), fontWeight = FontWeight.SemiBold)
+                    if (state is TestState.Running) {
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    val ping = (state as? TestState.Running)?.ping ?: (state as? TestState.Done)?.result?.pingMs
+                    val down = (state as? TestState.Running)?.down ?: (state as? TestState.Done)?.result?.down
+                    val up = (state as? TestState.Running)?.up ?: (state as? TestState.Done)?.result?.up
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        Stat("Ping", ping?.let { "$it ms" })
+                        Stat("Unduh", down?.let(::formatMbps))
+                        Stat("Unggah", up?.let(::formatMbps))
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    if (state is TestState.Running) {
+                        OutlinedButton(onClick = onStop, modifier = Modifier.fillMaxWidth()) { Text("Hentikan") }
+                    } else {
+                        Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) { Text("Mulai tes") }
+                    }
+                    if (onCellular) {
+                        Text(
+                            "Kamu memakai data seluler. Satu kali tes bisa memakai sekitar 50–300 MB kuota.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                }
+            }
+            if (history.isNotEmpty()) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(20.dp)) {
+                        Text("Riwayat tes", style = MaterialTheme.typography.titleMedium)
+                        val fmt = DateTimeFormatter.ofPattern("d MMM, HH.mm", ID_LOCALE)
+                        history.forEachIndexed { i, r ->
+                            if (i > 0) HorizontalDivider()
+                            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(Instant.ofEpochMilli(r.time).atZone(ZoneId.systemDefault()).format(fmt), style = MaterialTheme.typography.bodyMedium)
+                                    Text("${r.net} · ping ${r.pingMs} ms", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("↓ ${formatMbps(r.down)}", style = MaterialTheme.typography.bodyMedium.merge(Tnum), fontWeight = FontWeight.Medium)
+                                    Text("↑ ${formatMbps(r.up)}", style = MaterialTheme.typography.bodySmall.merge(Tnum), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Text(
+                "Server tes: Cloudflare",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Stat(label: String, value: String?) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value ?: "—", style = MaterialTheme.typography.titleMedium.merge(Tnum), fontWeight = FontWeight.SemiBold)
+    }
+}

@@ -17,7 +17,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -89,6 +88,7 @@ class ScreensTest {
                     quotaGb = quotaGb,
                     update = update,
                     onOpenUsageAccess = {}, onOpenSettings = {}, onOpenHistory = {}, onUpdate = {},
+                    operatorCard = true, onShare = {},
                 )
             }
         }
@@ -96,6 +96,7 @@ class ScreensTest {
 
     @Test fun berandaGelap() {
         home(dark = true)
+        rule.onNodeWithText("Sisa kuota operator").assertIsDisplayed()
         rule.onNodeWithText("7,74 GB").assertIsDisplayed()
         rule.onNodeWithText("7 hari terakhir").assertIsDisplayed()
         rule.onNodeWithText("By: Amier Cassanova").assertIsDisplayed()
@@ -131,22 +132,72 @@ class ScreensTest {
         shot("4-riwayat-per-aplikasi")
     }
 
-    @Test fun pengaturanDanTentang() {
-        val prefs = Prefs(RuntimeEnvironment.getApplication())
-        var quota = -1f
+    @Test fun pengaturan() {
+        val changes = ArrayList<SettingChange>()
+        val state = SettingsState(
+            themeMode = Prefs.THEME_DARK, cycleDay = 1, quotaGb = 100f, quotaAlertOn = true,
+            pingOn = true, pingHost = "1.1.1.1", bgAlertOn = true, bgAlertMb = 500, weeklyOn = true,
+            floatOn = false, floatAllowed = false, speedTestOn = true, operatorCardOn = true,
+            shareOn = true, publicIpOn = true, batteryFree = false,
+        )
         rule.setContent {
             AppTheme(true) {
                 SettingsScreen(
-                    prefs = prefs, themeMode = Prefs.THEME_SYSTEM, batteryFree = false,
-                    onTheme = {}, onMonitorChange = {}, onQuotaChange = { quota = it },
+                    state = state, onChange = { changes += it }, onOpenCellular = {}, onOpenOverlayPermission = {},
                     onOpenBattery = {}, onOpenAbout = {}, onBack = {},
                 )
             }
         }
         rule.onNodeWithText("Mode warna").assertIsDisplayed()
-        rule.onNodeWithText("Kuota paket seluler (GB)").assertIsDisplayed()
+        rule.onNodeWithText("100 GB").assertIsDisplayed()
+        // Sakelar notifikasi & kecepatan di status bar sudah dihapus (selalu aktif).
+        rule.onAllNodesWithText("Notifikasi & kecepatan di status bar").assertCountEquals(0)
         shot("5-pengaturan")
-        assertEquals(-1f, quota)
+        rule.onNodeWithText("Ping live").performClick()
+        assertEquals(listOf<SettingChange>(SettingChange.Ping(false)), changes)
+        rule.onNodeWithText("Mode warna").performClick()
+        rule.onNodeWithText("Terang").assertIsDisplayed()
+        shot("5b-pengaturan-dialog")
+    }
+
+    @Test fun jaringanDanKunciJaringan() {
+        val info = NetInfo(
+            operator = "XL Axiata", cellType = "4G", cellDbm = -97, cellLevel = 3,
+            cellDetail = listOf("RSRP" to "-97 dBm", "RSRQ" to "-11 dB", "SNR" to "12 dB"),
+            wifiDbm = -58, active = "WiFi", vpn = true,
+        )
+        rule.setContent {
+            AppTheme(true) {
+                NetworkScreen(
+                    info = info, ping = 32, pingOn = true, pingHost = "1.1.1.1",
+                    ip = IpState.Ready(PublicIp("203.0.113.7", "PT XL Axiata", "Jakarta, Indonesia")),
+                    onRefreshIp = {}, onOpenCellular = {},
+                )
+            }
+        }
+        // "-97 dBm" tampil dua kali: angka utama & baris RSRP.
+        rule.onAllNodesWithText("-97 dBm").assertCountEquals(2)
+        rule.onNodeWithText("32 ms").assertIsDisplayed()
+        shot("8-jaringan")
+    }
+
+    @Test fun kunciJaringan() {
+        rule.setContent {
+            AppTheme(true) { CellularScreen({}, {}, {}, {}, {}) }
+        }
+        rule.onNodeWithText("Info radio (Android 11 ke atas)").assertIsDisplayed()
+        shot("9-kunci-jaringan")
+    }
+
+    @Test fun tesKecepatan() {
+        val hist = listOf(SpeedResult(1_766_070_000_000, 24, 48.2, 12.6, "WiFi"), SpeedResult(1_766_000_000_000, 41, 22.5, 8.1, "Seluler"))
+        rule.setContent {
+            AppTheme(true) {
+                SpeedTestScreen(state = TestState.Done(hist[0]), onCellular = true, history = hist, onStart = {}, onStop = {})
+            }
+        }
+        rule.onNodeWithText("Mulai tes").assertIsDisplayed()
+        shot("10-tes-kecepatan")
     }
 
     @Test fun tentang() {

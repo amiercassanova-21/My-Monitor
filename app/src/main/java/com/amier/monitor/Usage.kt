@@ -69,7 +69,7 @@ class UsageReader(private val ctx: Context) {
 
     /** Pemakaian per aplikasi (diurutkan terboros) dari [from] sampai [to] (inklusif). Dipanggil dari thread latar. */
     @Suppress("DEPRECATION")
-    fun perApp(from: LocalDate, to: LocalDate): List<AppUsage> {
+    fun perApp(from: LocalDate, to: LocalDate, backgroundOnly: Boolean = false): List<AppUsage> {
         val zone = ZoneId.systemDefault()
         val start = from.atStartOfDay(zone).toInstant().toEpochMilli()
         val end = minOf(to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), System.currentTimeMillis())
@@ -80,6 +80,8 @@ class UsageReader(private val ctx: Context) {
                 val b = NetworkStats.Bucket()
                 while (stats.hasNextBucket()) {
                     stats.getNextBucket(b)
+                    // STATE_DEFAULT = pemakaian saat aplikasi tidak di layar (latar belakang).
+                    if (backgroundOnly && b.state != NetworkStats.Bucket.STATE_DEFAULT) continue
                     byUid.getOrPut(b.uid) { LongArray(2) }[idx] += b.rxBytes + b.txBytes
                 }
                 stats.close()
@@ -183,13 +185,12 @@ class SpeedMeter(ctx: Context) {
     }
 }
 
-/** Setelan sederhana (SharedPreferences). */
+/** Setelan sederhana (SharedPreferences). Notifikasi & kecepatan di status bar selalu aktif; fitur lain punya sakelar. */
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-    var monitorOn: Boolean
-        get() = sp.getBoolean("monitor_on", true)
-        set(v) = sp.edit().putBoolean("monitor_on", v).apply()
+    private fun bool(key: String, def: Boolean) = sp.getBoolean(key, def)
+    private fun setBool(key: String, v: Boolean) = sp.edit().putBoolean(key, v).apply()
 
     /** Tanggal mulai siklus tagihan (1–31). */
     var cycleDay: Int
@@ -201,10 +202,12 @@ class Prefs(ctx: Context) {
         get() = sp.getString("theme", THEME_SYSTEM) ?: THEME_SYSTEM
         set(v) = sp.edit().putString("theme", v).apply()
 
-    /** Kuota paket seluler dalam GB; 0 = fitur batas & peringatan mati. */
+    /** Kuota paket seluler dalam GB; 0 = belum diisi. */
     var quotaGb: Float
         get() = sp.getFloat("quota_gb", 0f)
         set(v) = sp.edit().putFloat("quota_gb", v.coerceAtLeast(0f)).putInt("alerted_level", 0).apply()
+
+    var quotaAlertOn: Boolean get() = bool("quota_alert_on", true); set(v) = setBool("quota_alert_on", v)
 
     /** Ambang peringatan tertinggi yang sudah dikirim, untuk siklus [alertCycle]. */
     var alertedLevel: Int
@@ -215,6 +218,45 @@ class Prefs(ctx: Context) {
         get() = sp.getString("alert_cycle", "") ?: ""
         set(v) = sp.edit().putString("alert_cycle", v).apply()
 
+    /** Ping live di notifikasi & tab Jaringan. */
+    var pingOn: Boolean get() = bool("ping_on", true); set(v) = setBool("ping_on", v)
+
+    /** Server ping, "host" atau "host:port" (port bawaan 443). */
+    var pingHost: String
+        get() = sp.getString("ping_host", DEFAULT_PING_HOST) ?: DEFAULT_PING_HOST
+        set(v) = sp.edit().putString("ping_host", v.trim().ifEmpty { DEFAULT_PING_HOST }).apply()
+
+    var floatOn: Boolean get() = bool("float_on", false); set(v) = setBool("float_on", v)
+    var floatX: Int get() = sp.getInt("float_x", 24); set(v) = sp.edit().putInt("float_x", v).apply()
+    var floatY: Int get() = sp.getInt("float_y", 160); set(v) = sp.edit().putInt("float_y", v).apply()
+
+    var speedTestOn: Boolean get() = bool("speedtest_on", true); set(v) = setBool("speedtest_on", v)
+    var operatorCardOn: Boolean get() = bool("operator_card_on", true); set(v) = setBool("operator_card_on", v)
+    var shareOn: Boolean get() = bool("share_on", true); set(v) = setBool("share_on", v)
+    var publicIpOn: Boolean get() = bool("public_ip_on", true); set(v) = setBool("public_ip_on", v)
+
+    /** Peringatan aplikasi boros di latar belakang (per hari). */
+    var bgAlertOn: Boolean get() = bool("bg_alert_on", true); set(v) = setBool("bg_alert_on", v)
+    var bgAlertMb: Int
+        get() = sp.getInt("bg_alert_mb", 500).coerceAtLeast(1)
+        set(v) = sp.edit().putInt("bg_alert_mb", v.coerceAtLeast(1)).apply()
+
+    /** "tanggal:uid,uid" aplikasi yang sudah diperingatkan hari itu. */
+    var bgAlerted: String
+        get() = sp.getString("bg_alerted", "") ?: ""
+        set(v) = sp.edit().putString("bg_alerted", v).apply()
+
+    /** Ringkasan mingguan (Minggu pukul 20.00). */
+    var weeklyOn: Boolean get() = bool("weekly_on", true); set(v) = setBool("weekly_on", v)
+    var weeklySent: String
+        get() = sp.getString("weekly_sent", "") ?: ""
+        set(v) = sp.edit().putString("weekly_sent", v).apply()
+
+    /** Riwayat tes kecepatan, terbaru di depan (lihat [SpeedResult.encode]). */
+    var speedTests: List<SpeedResult>
+        get() = (sp.getString("speed_tests", "") ?: "").split(";").mapNotNull(SpeedResult::decode)
+        set(v) = sp.edit().putString("speed_tests", v.take(20).joinToString(";") { it.encode() }).apply()
+
     /** Waktu terakhir cek update (epoch ms). */
     var lastUpdateCheck: Long
         get() = sp.getLong("last_update_check", 0L)
@@ -224,5 +266,6 @@ class Prefs(ctx: Context) {
         const val THEME_SYSTEM = "sistem"
         const val THEME_LIGHT = "terang"
         const val THEME_DARK = "gelap"
+        const val DEFAULT_PING_HOST = "1.1.1.1"
     }
 }

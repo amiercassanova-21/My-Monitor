@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,6 +27,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -56,8 +58,9 @@ fun HistoryScreen(
     loadDays: suspend (LocalDate, LocalDate) -> List<DayUsage>,
     loadApps: suspend (LocalDate, LocalDate) -> List<AppUsage>,
     appIcon: (String) -> ImageBitmap?,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     today: LocalDate = LocalDate.now(),
+    insets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
 ) {
     var range by rememberSaveable { mutableStateOf(Range.CYCLE) }
     var byApp by rememberSaveable { mutableStateOf(false) }
@@ -75,7 +78,7 @@ fun HistoryScreen(
         loading = false
     }
 
-    Scaffold(topBar = { BackBar("Riwayat", onBack) }) { pad ->
+    Scaffold(contentWindowInsets = insets, topBar = { BackBar("Riwayat", onBack) }) { pad ->
         LazyColumn(
             Modifier.fillMaxSize().padding(pad),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),

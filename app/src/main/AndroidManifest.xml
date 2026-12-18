@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Speed meter melayang di atas aplikasi lain (opsional, diaktifkan dari Pengaturan). -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Cek update dari rilis GitHub. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Nama & ikon aplikasi di daftar pemakaian per aplikasi (Android 11+ menyembunyikan aplikasi lain tanpa izin ini). -->
@@ -57,11 +59,33 @@
                 android:resource="@xml/widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".SpeedWidget"
+            android:exported="false"
+            android:label="Amier Monitor · Kecepatan">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_speed_info" />
+        </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <service
             android:name=".MonitorTile"
             android:exported="true"
             android:icon="@drawable/ic_tile"
-            android:label="@string/app_name"
+            android:label="Speed meter melayang"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

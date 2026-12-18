@@ -17,7 +17,9 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.service.quicksettings.TileService
 import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +30,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -55,6 +60,7 @@ class MonitorService : Service() {
     }
 
     override fun onDestroy() {
+        floatMeter?.let { f -> main.post { f.hide() } }
         running = false
         refreshTile(this)
         scope.cancel()
@@ -65,6 +71,7 @@ class MonitorService : Service() {
         val meter = SpeedMeter(this)
         val reader = UsageReader(this)
         val prefs = Prefs(this)
+        val float = FloatMeter(this, prefs).also { floatMeter = it }
         var snap: Snapshot? = null
         var tick = 0
         while (scope.isActive) {
@@ -73,13 +80,78 @@ class MonitorService : Service() {
             if (tick % 30 == 0 && reader.hasAccess()) {
                 val s = reader.read(prefs.cycleDay)
                 snap = s
-                checkQuota(prefs, s)
+                if (prefs.quotaAlertOn) checkQuota(prefs, s)
             }
-            nm.notify(NOTIF_ID, build(speed, snap))
-            if (tick % 5 == 0) UsageWidget.update(this, snap, speed)
+            // Ping tiap 5 detik, berjalan terpisah supaya tidak menahan pembaruan kecepatan.
+            if (prefs.pingOn && tick % 5 == 0) scope.launch { ping = tcpPing(prefs.pingHost) }
+            if (!prefs.pingOn) ping = null
+            nm.notify(NOTIF_ID, build(speed, snap, ping))
+            if (tick % 5 == 0) {
+                UsageWidget.update(this, snap, speed)
+                SpeedWidget.update(this, speed)
+            }
+            val showFloat = prefs.floatOn
+            main.post {
+                if (showFloat) { float.show(); float.update(speed) } else float.hide()
+            }
+            // Peringatan aplikasi boros tiap 30 menit; ringkasan mingguan dicek tiap menit.
+            if (tick % 1800 == 60 && prefs.bgAlertOn && reader.hasAccess()) checkBackground(prefs, reader)
+            if (tick % 60 == 30 && prefs.weeklyOn && reader.hasAccess()) checkWeekly(prefs, reader)
             tick++
             delay(1000)
         }
+    }
+
+    @Volatile private var ping: Long? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var floatMeter: FloatMeter? = null
+
+    /** Peringatan sekali per aplikasi per hari bila pemakaian latar belakangnya melewati batas. */
+    private fun checkBackground(prefs: Prefs, reader: UsageReader) {
+        val today = LocalDate.now()
+        val limit = prefs.bgAlertMb * 1_000_000L
+        val saved = prefs.bgAlerted.split(":", limit = 2)
+        val done = if (saved.size == 2 && saved[0] == today.toString()) saved[1].split(",").toMutableSet() else mutableSetOf()
+        val heavy = reader.perApp(today, today, backgroundOnly = true)
+            .filter { it.pkg != null && it.usage.total >= limit && it.uid.toString() !in done }
+            .take(5)
+        heavy.forEach { a ->
+            val n = Notification.Builder(this, CHANNEL_ALERT)
+                .setSmallIcon(R.drawable.ic_tile)
+                .setContentTitle("${a.name} boros di latar belakang")
+                .setContentText("Memakai ${formatBytes(a.usage.total)} saat tidak dibuka hari ini")
+                .setContentIntent(openApp(this))
+                .setAutoCancel(true)
+                .build()
+            nm.notify(BG_ID_BASE + (a.uid % 1000), n)
+            done += a.uid.toString()
+        }
+        if (heavy.isNotEmpty()) prefs.bgAlerted = "$today:${done.joinToString(",")}"
+    }
+
+    /** Ringkasan mingguan: Minggu mulai pukul 20.00, sekali per minggu. */
+    private fun checkWeekly(prefs: Prefs, reader: UsageReader) {
+        val now = LocalDateTime.now()
+        if (now.dayOfWeek != DayOfWeek.SUNDAY || now.hour < 20) return
+        val today = now.toLocalDate()
+        if (prefs.weeklySent == today.toString()) return
+        val cur = reader.daily(today.minusDays(6), today).sumOf { it.usage.total }
+        val prev = reader.daily(today.minusDays(13), today.minusDays(7)).sumOf { it.usage.total }
+        val top = reader.perApp(today.minusDays(6), today).firstOrNull { it.pkg != null }
+        val text = buildString {
+            append("Total ${formatBytes(cur)}, ${weeklyChange(cur, prev)}.")
+            if (top != null) append(" Terboros: ${top.name} ${formatBytes(top.usage.total)}.")
+        }
+        val n = Notification.Builder(this, CHANNEL_ALERT)
+            .setSmallIcon(R.drawable.ic_tile)
+            .setContentTitle("Ringkasan pemakaian minggu ini")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(openApp(this))
+            .setAutoCancel(true)
+            .build()
+        nm.notify(WEEKLY_ID, n)
+        prefs.weeklySent = today.toString()
     }
 
     /** Kirim peringatan saat pemakaian seluler siklus ini melewati 50/75/90/100% kuota paket. */
@@ -107,8 +179,8 @@ class MonitorService : Service() {
     private fun dateShort(snap: Snapshot) =
         snap.cycleFrom.format(DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("id-ID")))
 
-    private fun build(speed: Speed, snap: Snapshot?): Notification {
-        val title = "↓ ${formatSpeed(speed.down)}   ↑ ${formatSpeed(speed.up)}"
+    private fun build(speed: Speed, snap: Snapshot?, ping: Long? = null): Notification {
+        val title = "↓ ${formatSpeed(speed.down)}   ↑ ${formatSpeed(speed.up)}" + (ping?.let { "   · $it ms" } ?: "")
         val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(speedIcon(speed.total))
             .setContentTitle(title)
@@ -143,6 +215,8 @@ class MonitorService : Service() {
         private const val NOTIF_ID = 1
         private const val ALERT_ID = 2
         private const val BOOT_ID = 3
+        private const val WEEKLY_ID = 4
+        private const val BG_ID_BASE = 1000
 
         /**
          * Gambar ikon status bar berisi kecepatan: angka di atas (±54% tinggi), satuan KB/MB di bawah (±40%).

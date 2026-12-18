@@ -51,6 +51,18 @@ object UpdateChecker {
 
 /** Catatan perubahan per versi (terbaru di atas). */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "1.2.0" to listOf(
+        "Tab bawah: Beranda, Riwayat, Jaringan, dan Tes kecepatan",
+        "Tab Jaringan: kekuatan sinyal seluler & WiFi, VPN, ping, dan IP publik",
+        "Kunci jaringan (Info radio & menu jaringan seluler) di Pengaturan",
+        "Ping live di notifikasi",
+        "Tes kecepatan unduh, unggah, dan ping dengan riwayat",
+        "Speed meter melayang di atas aplikasi lain (juga lewat tombol cepat)",
+        "Peringatan aplikasi boros di latar belakang & ringkasan mingguan",
+        "Kartu sisa kuota operator (Cassanova Kuota) & tombol bagikan ringkasan",
+        "Widget mini 1×1 kecepatan",
+        "Pengaturan lebih rapi; setiap fitur bisa dinyalakan/dimatikan",
+    ),
     "1.1.1" to listOf(
         "Angka & satuan kecepatan di status bar lebih besar",
         "Halaman Tentang lebih ringkas",

@@ -82,3 +82,73 @@ fun buildNumberOf(tag: String): Int? = Regex("""build-(\d+)""").matchEntire(tag)
 fun quotaBytesOf(gb: Float): Long = if (gb > 0f) (gb.toDouble() * 1e9).toLong() else 0L
 
 fun parseGb(text: String): Float = text.trim().replace(',', '.').toFloatOrNull()?.takeIf { it > 0f } ?: 0f
+
+/** "host" atau "host:port" → (host, port); port bawaan 443. Null bila kosong/port tidak valid. */
+fun parseHostPort(text: String): Pair<String, Int>? {
+    val t = text.trim()
+    if (t.isEmpty() || t.any { it.isWhitespace() }) return null
+    val i = t.lastIndexOf(':')
+    if (i < 0) return t to 443
+    val host = t.substring(0, i)
+    val port = t.substring(i + 1).toIntOrNull() ?: return null
+    if (host.isEmpty() || port !in 1..65535) return null
+    return host to port
+}
+
+/** Label kualitas sinyal dari level Android 0–4. */
+fun signalQuality(level: Int): String = when (level) {
+    4 -> "Sangat baik"
+    3 -> "Baik"
+    2 -> "Sedang"
+    1 -> "Lemah"
+    else -> "Sangat lemah"
+}
+
+/** Level 0–4 dari kekuatan WiFi (dBm). */
+fun wifiLevel(dbm: Int): Int = when {
+    dbm >= -55 -> 4
+    dbm >= -66 -> 3
+    dbm >= -77 -> 2
+    dbm >= -88 -> 1
+    else -> 0
+}
+
+/** Perbandingan dengan minggu lalu, contoh: "naik 15% dari minggu lalu". */
+fun weeklyChange(current: Long, previous: Long): String {
+    if (previous <= 0L) return "belum ada data minggu lalu"
+    val pct = Math.round((current - previous) * 100.0 / previous)
+    return when {
+        pct > 0 -> "naik $pct% dari minggu lalu"
+        pct < 0 -> "turun ${-pct}% dari minggu lalu"
+        else -> "sama dengan minggu lalu"
+    }
+}
+
+/** Megabit per detik dari jumlah byte & lama (nanodetik). */
+fun mbps(bytes: Long, nanos: Long): Double = if (nanos <= 0) 0.0 else bytes * 8.0 / (nanos / 1e9) / 1e6
+
+/** Contoh: 0,85 Mbps · 12,3 Mbps · 245 Mbps. */
+fun formatMbps(v: Double): String = when {
+    v < 10 -> String.format(ID, "%.2f", v)
+    v < 100 -> String.format(ID, "%.1f", v)
+    else -> String.format(ID, "%.0f", v)
+} + " Mbps"
+
+/** Hasil satu kali tes kecepatan. [net] "Seluler"/"WiFi". */
+data class SpeedResult(val time: Long, val pingMs: Long, val down: Double, val up: Double, val net: String) {
+    fun encode() = "$time|$pingMs|$down|$up|$net"
+
+    companion object {
+        fun decode(s: String): SpeedResult? {
+            val p = s.split("|")
+            if (p.size != 5) return null
+            return SpeedResult(
+                p[0].toLongOrNull() ?: return null,
+                p[1].toLongOrNull() ?: return null,
+                p[2].toDoubleOrNull() ?: return null,
+                p[3].toDoubleOrNull() ?: return null,
+                p[4],
+            )
+        }
+    }
+}

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -41,9 +44,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -198,12 +203,14 @@ fun StackedBars(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BackBar(title: String, onBack: () -> Unit) {
+fun BackBar(title: String, onBack: (() -> Unit)?) {
     TopAppBar(
         title = { Text(title) },
         navigationIcon = {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+            if (onBack != null) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                }
             }
         },
     )
@@ -224,12 +231,22 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit,
     onUpdate: (Release) -> Unit,
+    operatorCard: Boolean = false,
+    onOpenOperator: () -> Unit = {},
+    onShare: (() -> Unit)? = null,
+    insets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
 ) {
     Scaffold(
+        contentWindowInsets = insets,
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.app_name)) },
                 actions = {
+                    if (onShare != null && snap != null) {
+                        IconButton(onClick = onShare) {
+                            Icon(Icons.Filled.Share, contentDescription = "Bagikan ringkasan")
+                        }
+                    }
                     IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Filled.Settings, contentDescription = "Pengaturan")
                     }
@@ -250,6 +267,7 @@ fun HomeScreen(
                 SpeedStrip(speed)
                 TodayCard(snap, quotaGb)
                 WeekCard(week, onOpenHistory)
+                if (operatorCard) OperatorCard(onOpenOperator)
             }
             // Kredit menempel di bagian paling bawah layar.
             Credit()
@@ -379,25 +397,84 @@ private fun WeekCard(week: List<DayUsage>, onOpenHistory: () -> Unit) {
     }
 }
 
+@Composable
+private fun OperatorCard(onOpen: () -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
+        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Sisa kuota operator", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Cek sisa kuota XL/AXIS di Cassanova Kuota",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
 // ───────────────────────────── Pengaturan ─────────────────────────────
+
+/** Nilai setelan yang ditampilkan di layar Pengaturan (dibaca ulang dari Prefs setiap kali berubah). */
+data class SettingsState(
+    val themeMode: String,
+    val cycleDay: Int,
+    val quotaGb: Float,
+    val quotaAlertOn: Boolean,
+    val pingOn: Boolean,
+    val pingHost: String,
+    val bgAlertOn: Boolean,
+    val bgAlertMb: Int,
+    val weeklyOn: Boolean,
+    val floatOn: Boolean,
+    val floatAllowed: Boolean,
+    val speedTestOn: Boolean,
+    val operatorCardOn: Boolean,
+    val shareOn: Boolean,
+    val publicIpOn: Boolean,
+    val batteryFree: Boolean,
+)
+
+/** Perubahan setelan dari layar Pengaturan. */
+sealed interface SettingChange {
+    data class Theme(val mode: String) : SettingChange
+    data class CycleDay(val day: Int) : SettingChange
+    data class Quota(val gb: Float) : SettingChange
+    data class QuotaAlert(val on: Boolean) : SettingChange
+    data class Ping(val on: Boolean) : SettingChange
+    data class PingHost(val host: String) : SettingChange
+    data class BgAlert(val on: Boolean) : SettingChange
+    data class BgAlertMb(val mb: Int) : SettingChange
+    data class Weekly(val on: Boolean) : SettingChange
+    data class Floating(val on: Boolean) : SettingChange
+    data class SpeedTestTab(val on: Boolean) : SettingChange
+    data class OperatorCard(val on: Boolean) : SettingChange
+    data class ShareOn(val on: Boolean) : SettingChange
+    data class PublicIpOn(val on: Boolean) : SettingChange
+}
+
+private fun themeLabel(mode: String) = when (mode) {
+    Prefs.THEME_LIGHT -> "Terang"
+    Prefs.THEME_DARK -> "Gelap"
+    else -> "Ikuti sistem"
+}
+
+private fun gbText(gb: Float): String = if (gb % 1f == 0f) gb.toInt().toString() else gb.toString().replace('.', ',')
+
+private enum class SettingDialog { THEME, CYCLE, QUOTA, PING_HOST, BG_MB }
 
 @Composable
 fun SettingsScreen(
-    prefs: Prefs,
-    themeMode: String,
-    batteryFree: Boolean,
-    onTheme: (String) -> Unit,
-    onMonitorChange: (Boolean) -> Unit,
-    onQuotaChange: (Float) -> Unit,
+    state: SettingsState,
+    onChange: (SettingChange) -> Unit,
+    onOpenCellular: () -> Unit,
+    onOpenOverlayPermission: () -> Unit,
     onOpenBattery: () -> Unit,
     onOpenAbout: () -> Unit,
     onBack: () -> Unit,
 ) {
-    var monitorOn by remember { mutableStateOf(prefs.monitorOn) }
-    var day by remember { mutableStateOf(prefs.cycleDay.toString()) }
-    var quota by remember {
-        mutableStateOf(prefs.quotaGb.takeIf { it > 0f }?.let { if (it % 1f == 0f) it.toInt().toString() else it.toString().replace('.', ',') } ?: "")
-    }
+    var dialog by remember { mutableStateOf<SettingDialog?>(null) }
 
     Scaffold(topBar = { BackBar("Pengaturan", onBack) }) { pad ->
         Column(
@@ -406,111 +483,232 @@ fun SettingsScreen(
                 .padding(pad)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SectionTitle("Tema")
-            Card {
-                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                    SubTitle("Mode warna")
-                    RadioRow("Ikuti sistem", themeMode == Prefs.THEME_SYSTEM) { onTheme(Prefs.THEME_SYSTEM) }
-                    RadioRow("Terang", themeMode == Prefs.THEME_LIGHT) { onTheme(Prefs.THEME_LIGHT) }
-                    RadioRow("Gelap", themeMode == Prefs.THEME_DARK) { onTheme(Prefs.THEME_DARK) }
+            Group("Tampilan") {
+                ValueRow("Mode warna", themeLabel(state.themeMode)) { dialog = SettingDialog.THEME }
+            }
+            Group("Kuota") {
+                ValueRow("Tanggal reset paket", "Tanggal ${state.cycleDay}", "\"Bulan ini\" dihitung sejak tanggal ini") { dialog = SettingDialog.CYCLE }
+                ValueRow("Kuota paket seluler", if (state.quotaGb > 0f) "${gbText(state.quotaGb)} GB" else "Belum diisi") { dialog = SettingDialog.QUOTA }
+                SwitchRow("Peringatan kuota", "Saat terpakai 50%, 75%, 90%, dan 100% dari kuota paket", state.quotaAlertOn) {
+                    onChange(SettingChange.QuotaAlert(it))
                 }
             }
+            Group("Notifikasi") {
+                SwitchRow("Ping live", "Tampilkan ping (ms) di notifikasi & tab Jaringan", state.pingOn) { onChange(SettingChange.Ping(it)) }
+                if (state.pingOn) ValueRow("Server ping", state.pingHost) { dialog = SettingDialog.PING_HOST }
+                SwitchRow("Peringatan aplikasi boros", "Bila aplikasi memakai data besar saat tidak dibuka", state.bgAlertOn) {
+                    onChange(SettingChange.BgAlert(it))
+                }
+                if (state.bgAlertOn) ValueRow("Batas aplikasi boros", "${state.bgAlertMb} MB per hari") { dialog = SettingDialog.BG_MB }
+                SwitchRow("Ringkasan mingguan", "Setiap Minggu pukul 20.00", state.weeklyOn) { onChange(SettingChange.Weekly(it)) }
+            }
+            Group("Fitur") {
+                SwitchRow(
+                    "Speed meter melayang",
+                    if (state.floatOn && !state.floatAllowed) "Ketuk untuk memberi izin tampil di atas aplikasi lain"
+                    else "Kecepatan mengambang di atas aplikasi lain, bisa digeser",
+                    state.floatOn,
+                ) {
+                    onChange(SettingChange.Floating(it))
+                    if (it && !state.floatAllowed) onOpenOverlayPermission()
+                }
+                SwitchRow("Tab Tes kecepatan", "Uji unduh, unggah, dan ping", state.speedTestOn) { onChange(SettingChange.SpeedTestTab(it)) }
+                SwitchRow("Kartu sisa kuota operator", "Pintasan ke Cassanova Kuota di beranda", state.operatorCardOn) {
+                    onChange(SettingChange.OperatorCard(it))
+                }
+                SwitchRow("Tombol bagikan ringkasan", "Gambar pemakaian bulan ini untuk WhatsApp/status", state.shareOn) {
+                    onChange(SettingChange.ShareOn(it))
+                }
+                SwitchRow("IP publik di tab Jaringan", "Menampilkan IP & penyedia internet", state.publicIpOn) { onChange(SettingChange.PublicIpOn(it)) }
+            }
+            Group("Jaringan") {
+                NavRow("Kunci jaringan", "Info radio & menu jaringan seluler (pilih 4G/5G)", onOpenCellular)
+            }
+            Group("Lainnya") {
+                if (!state.batteryFree) NavRow("Optimasi baterai", "Matikan agar pemantau tidak dihentikan sistem", onOpenBattery)
+                NavRow("Tentang aplikasi", "Versi, cek update, catatan perubahan", onOpenAbout)
+            }
+        }
+    }
 
-            SectionTitle("Pemantauan")
-            Card {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Notifikasi & kecepatan di status bar", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                "Notifikasi menetap, diperbarui tiap detik",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(checked = monitorOn, onCheckedChange = { monitorOn = it; onMonitorChange(it) })
-                    }
-                    OutlinedTextField(
-                        value = day,
-                        onValueChange = { v ->
-                            day = v.filter(Char::isDigit).take(2)
-                            day.toIntOrNull()?.takeIf { it in 1..31 }?.let { prefs.cycleDay = it }
-                        },
-                        label = { Text("Tanggal mulai siklus kuota (1–31)") },
-                        supportingText = { Text("\"Bulan ini\" dihitung sejak tanggal ini, sesuai tanggal reset paket kamu") },
-                        isError = day.toIntOrNull()?.let { it !in 1..31 } ?: true,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = quota,
-                        onValueChange = { v ->
-                            quota = v.filter { it.isDigit() || it == ',' || it == '.' }.take(7)
-                            onQuotaChange(parseGb(quota))
-                        },
-                        label = { Text("Kuota paket seluler (GB)") },
-                        supportingText = { Text("Opsional. Peringatan saat terpakai 50%, 75%, 90%, dan 100%. Kosongkan untuk mematikan.") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (!batteryFree) {
-                        OutlinedButton(onClick = onOpenBattery, modifier = Modifier.fillMaxWidth()) {
-                            Text("Matikan optimasi baterai (agar tidak dihentikan sistem)")
-                        }
-                    }
-                }
-            }
+    when (dialog) {
+        SettingDialog.THEME -> ChoiceDialog(
+            title = "Mode warna",
+            options = listOf(Prefs.THEME_SYSTEM, Prefs.THEME_LIGHT, Prefs.THEME_DARK),
+            selected = state.themeMode,
+            label = ::themeLabel,
+            onPick = { onChange(SettingChange.Theme(it)); dialog = null },
+            onDismiss = { dialog = null },
+        )
+        SettingDialog.CYCLE -> InputDialog(
+            title = "Tanggal reset paket",
+            initial = state.cycleDay.toString(),
+            label = "Tanggal (1–31)",
+            keyboard = KeyboardType.Number,
+            parse = { t -> t.toIntOrNull()?.takeIf { it in 1..31 } },
+            onSave = { onChange(SettingChange.CycleDay(it)); dialog = null },
+            onDismiss = { dialog = null },
+        )
+        SettingDialog.QUOTA -> InputDialog(
+            title = "Kuota paket seluler",
+            initial = if (state.quotaGb > 0f) gbText(state.quotaGb) else "",
+            label = "GB (kosongkan untuk menghapus)",
+            keyboard = KeyboardType.Decimal,
+            parse = { t -> if (t.isBlank()) 0f else parseGb(t).takeIf { it > 0f } },
+            onSave = { onChange(SettingChange.Quota(it)); dialog = null },
+            onDismiss = { dialog = null },
+        )
+        SettingDialog.PING_HOST -> InputDialog(
+            title = "Server ping",
+            initial = state.pingHost,
+            label = "Alamat atau alamat:port (mis. 1.1.1.1)",
+            keyboard = KeyboardType.Uri,
+            parse = { t -> t.trim().takeIf { parseHostPort(it) != null } },
+            onSave = { onChange(SettingChange.PingHost(it)); dialog = null },
+            onDismiss = { dialog = null },
+        )
+        SettingDialog.BG_MB -> InputDialog(
+            title = "Batas aplikasi boros",
+            initial = state.bgAlertMb.toString(),
+            label = "MB per hari",
+            keyboard = KeyboardType.Number,
+            parse = { t -> t.toIntOrNull()?.takeIf { it > 0 } },
+            onSave = { onChange(SettingChange.BgAlertMb(it)); dialog = null },
+            onDismiss = { dialog = null },
+        )
+        null -> Unit
+    }
+}
 
-            SectionTitle("Lainnya")
-            Card(Modifier.fillMaxWidth().clickable(onClick = onOpenAbout)) {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Tentang aplikasi", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            "Versi, cek update, catatan perubahan",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-                }
-            }
+@Composable
+private fun Group(title: String, content: @Composable () -> Unit) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
+    )
+    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(vertical = 4.dp)) { content() } }
+}
+
+@Composable
+private fun RowText(title: String, subtitle: String?, modifier: Modifier) {
+    Column(modifier) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        if (subtitle != null) {
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-private fun SectionTitle(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowText(title, subtitle, Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun ValueRow(title: String, value: String, subtitle: String? = null, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowText(title, subtitle, Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun NavRow(title: String, subtitle: String?, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowText(title, subtitle, Modifier.weight(1f))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+    }
+}
+
+@Composable
+private fun <T> ChoiceDialog(
+    title: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onPick: (T) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                options.forEach { o ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = o == selected, onClick = { onPick(o) }, role = Role.RadioButton)
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = o == selected, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(label(o), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup") } },
     )
 }
 
 @Composable
-private fun SubTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-}
-
-@Composable
-private fun RadioRow(title: String, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Spacer(Modifier.width(12.dp))
-        Text(title, style = MaterialTheme.typography.bodyLarge)
-    }
+private fun <T> InputDialog(
+    title: String,
+    initial: String,
+    label: String,
+    keyboard: KeyboardType,
+    parse: (String) -> T?,
+    onSave: (T) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by remember { mutableStateOf(initial) }
+    val value = parse(text)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.take(40) },
+                label = { Text(label) },
+                isError = value == null,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = { TextButton(onClick = { value?.let(onSave) }, enabled = value != null) { Text("Simpan") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
+    )
 }
 
 // ───────────────────────────── Tentang ─────────────────────────────

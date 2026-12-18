@@ -5,4 +5,5 @@
     <string name="channel_desc">Notifikasi menetap berisi kecepatan jaringan dan pemakaian data</string>
     <string name="notif_no_access">Buka aplikasi untuk mengizinkan Akses penggunaan</string>
     <string name="widget_desc">Pemakaian hari ini dan kecepatan</string>
+    <string name="widget_speed_desc">Kecepatan jaringan saat ini</string>
 </resources>

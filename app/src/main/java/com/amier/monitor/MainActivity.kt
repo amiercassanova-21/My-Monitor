@@ -2,6 +2,7 @@ package com.amier.monitor
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -9,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -17,59 +19,109 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
-    private enum class Screen { HOME, HISTORY, SETTINGS, ABOUT }
+    private enum class Tab { HOME, HISTORY, NETWORK, TEST }
+    private enum class Page { SETTINGS, ABOUT, CELLULAR }
 
     private lateinit var prefs: Prefs
     private lateinit var reader: UsageReader
+    private lateinit var net: NetReader
     private var speed by mutableStateOf(Speed(0, 0))
     private var snap by mutableStateOf<Snapshot?>(null)
     private var week by mutableStateOf<List<DayUsage>>(emptyList())
     private var hasAccess by mutableStateOf(true)
     private var batteryFree by mutableStateOf(true)
-    private var themeMode by mutableStateOf(Prefs.THEME_SYSTEM)
-    private var quotaGb by mutableStateOf(0f)
-    private var screen by mutableStateOf(Screen.HOME)
+    private var settings by mutableStateOf<SettingsState?>(null)
+    private var tab by mutableStateOf(Tab.HOME)
+    private val pages = mutableStateListOf<Page>()
     private var update by mutableStateOf<Release?>(null)
     private var updateStatus by mutableStateOf<UpdateStatus>(UpdateStatus.Idle)
+    private var netInfo by mutableStateOf<NetInfo?>(null)
+    private var ping by mutableStateOf<Long?>(null)
+    private var ip by mutableStateOf<IpState?>(null)
+    private var testState by mutableStateOf<TestState>(TestState.Idle)
+    private var testHistory by mutableStateOf<List<SpeedResult>>(emptyList())
+    private var testJob: Job? = null
     private val icons = HashMap<String, ImageBitmap?>()
+
+    private fun readSettings() = SettingsState(
+        themeMode = prefs.themeMode,
+        cycleDay = prefs.cycleDay,
+        quotaGb = prefs.quotaGb,
+        quotaAlertOn = prefs.quotaAlertOn,
+        pingOn = prefs.pingOn,
+        pingHost = prefs.pingHost,
+        bgAlertOn = prefs.bgAlertOn,
+        bgAlertMb = prefs.bgAlertMb,
+        weeklyOn = prefs.weeklyOn,
+        floatOn = prefs.floatOn,
+        floatAllowed = Settings.canDrawOverlays(this),
+        speedTestOn = prefs.speedTestOn,
+        operatorCardOn = prefs.operatorCardOn,
+        shareOn = prefs.shareOn,
+        publicIpOn = prefs.publicIpOn,
+        batteryFree = batteryFree,
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
         reader = UsageReader(this)
-        themeMode = prefs.themeMode
-        quotaGb = prefs.quotaGb
-        applySystemBars(themeMode)
+        net = NetReader(this)
+        settings = readSettings()
+        testHistory = prefs.speedTests
+        applySystemBars(prefs.themeMode)
         val meter = SpeedMeter(this)
         val power = getSystemService(PowerManager::class.java)
 
-        // Selama layar terlihat: kecepatan tiap detik, pemakaian tiap 5 detik, grafik 7 hari tiap 30 detik.
+        // Selama layar terlihat: kecepatan tiap detik, sinyal tiap 2 detik, pemakaian tiap 5 detik, grafik 7 hari tiap 30 detik.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // Izin "tampil di atas aplikasi lain" bisa berubah saat kembali dari layar izin.
+                settings = readSettings()
                 var tick = 0
                 while (true) {
                     speed = meter.sample()
+                    if (tick % 2 == 0) netInfo = net.read()
                     if (tick % 5 == 0) {
                         hasAccess = reader.hasAccess()
                         batteryFree = power.isIgnoringBatteryOptimizations(packageName)
                         if (hasAccess) snap = withContext(Dispatchers.IO) { reader.read(prefs.cycleDay) }
+                        if (prefs.pingOn && tab == Tab.NETWORK) launch { ping = tcpPing(prefs.pingHost) }
                     }
                     if (tick % 30 == 0 && hasAccess) {
                         val today = LocalDate.now()
@@ -86,66 +138,229 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val dark = when (themeMode) {
+            val s = settings ?: return@setContent
+            val dark = when (s.themeMode) {
                 Prefs.THEME_LIGHT -> false
                 Prefs.THEME_DARK -> true
                 else -> isSystemInDarkTheme()
             }
             AppTheme(dark) {
                 val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-                    if (prefs.monitorOn) MonitorService.start(this)
+                    MonitorService.start(this)
                 }
                 LaunchedEffect(Unit) {
                     val needAsk = Build.VERSION.SDK_INT >= 33 &&
                         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                     if (needAsk) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    else if (prefs.monitorOn) MonitorService.start(this@MainActivity)
+                    else MonitorService.start(this@MainActivity)
                 }
-                BackHandler(enabled = screen != Screen.HOME) {
-                    screen = if (screen == Screen.ABOUT) Screen.SETTINGS else Screen.HOME
+                LaunchedEffect(tab, s.publicIpOn) {
+                    if (!s.publicIpOn) ip = null
+                    else if (tab == Tab.NETWORK && ip !is IpState.Ready) loadIp()
                 }
-                when (screen) {
-                    Screen.HOME -> HomeScreen(
-                        speed = speed,
-                        snap = snap,
-                        week = week,
-                        hasAccess = hasAccess,
-                        quotaGb = quotaGb,
-                        update = update,
-                        onOpenUsageAccess = ::openUsageAccess,
-                        onOpenSettings = { screen = Screen.SETTINGS },
-                        onOpenHistory = { screen = Screen.HISTORY },
-                        onUpdate = { openUrl(it.apkUrl ?: it.pageUrl) },
-                    )
-                    Screen.HISTORY -> HistoryScreen(
-                        cycleDay = prefs.cycleDay,
-                        loadDays = { f, t -> withContext(Dispatchers.IO) { reader.daily(f, t) } },
-                        loadApps = { f, t -> withContext(Dispatchers.IO) { reader.perApp(f, t) } },
-                        appIcon = ::appIcon,
-                        onBack = { screen = Screen.HOME },
-                    )
-                    Screen.SETTINGS -> SettingsScreen(
-                        prefs = prefs,
-                        themeMode = themeMode,
-                        batteryFree = batteryFree,
-                        onTheme = { prefs.themeMode = it; themeMode = it; applySystemBars(it) },
-                        onMonitorChange = { on ->
-                            prefs.monitorOn = on
-                            if (on) MonitorService.start(this) else MonitorService.stop(this)
-                        },
-                        onQuotaChange = { prefs.quotaGb = it; quotaGb = it },
-                        onOpenBattery = ::openBattery,
-                        onOpenAbout = { screen = Screen.ABOUT },
-                        onBack = { screen = Screen.HOME },
-                    )
-                    Screen.ABOUT -> AboutScreen(
-                        status = updateStatus,
-                        onCheck = ::checkUpdate,
-                        onUpdate = { openUrl(it.apkUrl ?: it.pageUrl) },
-                        onBack = { screen = Screen.SETTINGS },
-                    )
+                LaunchedEffect(s.speedTestOn) { if (!s.speedTestOn && tab == Tab.TEST) tab = Tab.HOME }
+                BackHandler(enabled = pages.isNotEmpty() || tab != Tab.HOME) {
+                    if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex) else tab = Tab.HOME
+                }
+                val page = pages.lastOrNull()
+                if (page != null) {
+                    PageContent(page, s)
+                } else {
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f)) { TabContent(s) }
+                        NavigationBar {
+                            NavigationBarItem(
+                                selected = tab == Tab.HOME, onClick = { tab = Tab.HOME },
+                                icon = { Icon(Icons.Filled.Home, contentDescription = null) }, label = { Text("Beranda") },
+                            )
+                            NavigationBarItem(
+                                selected = tab == Tab.HISTORY, onClick = { tab = Tab.HISTORY },
+                                icon = { Icon(Icons.Filled.DateRange, contentDescription = null) }, label = { Text("Riwayat") },
+                            )
+                            NavigationBarItem(
+                                selected = tab == Tab.NETWORK, onClick = { tab = Tab.NETWORK },
+                                icon = { Icon(painterResource(R.drawable.ic_signal), contentDescription = null) }, label = { Text("Jaringan") },
+                            )
+                            if (s.speedTestOn) {
+                                NavigationBarItem(
+                                    selected = tab == Tab.TEST, onClick = { tab = Tab.TEST },
+                                    icon = { Icon(painterResource(R.drawable.ic_tile), contentDescription = null) }, label = { Text("Tes") },
+                                )
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun TabContent(s: SettingsState) {
+        val noInsets = WindowInsets(0.dp)
+        when (tab) {
+            Tab.HOME -> HomeScreen(
+                speed = speed,
+                snap = snap,
+                week = week,
+                hasAccess = hasAccess,
+                quotaGb = s.quotaGb,
+                update = update,
+                onOpenUsageAccess = ::openUsageAccess,
+                onOpenSettings = { pages.add(Page.SETTINGS) },
+                onOpenHistory = { tab = Tab.HISTORY },
+                onUpdate = { openUrl(it.apkUrl ?: it.pageUrl) },
+                operatorCard = s.operatorCardOn,
+                onOpenOperator = ::openOperator,
+                onShare = if (s.shareOn) ::shareSummary else null,
+                insets = noInsets,
+            )
+            Tab.HISTORY -> HistoryScreen(
+                cycleDay = s.cycleDay,
+                loadDays = { f, t -> withContext(Dispatchers.IO) { reader.daily(f, t) } },
+                loadApps = { f, t -> withContext(Dispatchers.IO) { reader.perApp(f, t) } },
+                appIcon = ::appIcon,
+                onBack = null,
+                insets = noInsets,
+            )
+            Tab.NETWORK -> NetworkScreen(
+                info = netInfo,
+                ping = ping,
+                pingOn = s.pingOn,
+                pingHost = s.pingHost,
+                ip = ip,
+                onRefreshIp = ::loadIp,
+                onOpenCellular = { pages.add(Page.CELLULAR) },
+                insets = noInsets,
+            )
+            Tab.TEST -> SpeedTestScreen(
+                state = testState,
+                onCellular = netInfo?.active == "Seluler",
+                history = testHistory,
+                onStart = ::startTest,
+                onStop = { testJob?.cancel() },
+                insets = noInsets,
+            )
+        }
+    }
+
+    @Composable
+    private fun PageContent(page: Page, s: SettingsState) {
+        when (page) {
+            Page.SETTINGS -> SettingsScreen(
+                state = s.copy(batteryFree = batteryFree),
+                onChange = ::applySetting,
+                onOpenCellular = { pages.add(Page.CELLULAR) },
+                onOpenOverlayPermission = ::openOverlayPermission,
+                onOpenBattery = ::openBattery,
+                onOpenAbout = { pages.add(Page.ABOUT) },
+                onBack = { pages.removeAt(pages.lastIndex) },
+            )
+            Page.ABOUT -> AboutScreen(
+                status = updateStatus,
+                onCheck = ::checkUpdate,
+                onUpdate = { openUrl(it.apkUrl ?: it.pageUrl) },
+                onBack = { pages.removeAt(pages.lastIndex) },
+            )
+            Page.CELLULAR -> CellularScreen(
+                onRadioInfoModern = { openFirst(component("com.android.phone", "com.android.phone.settings.RadioInfo")) },
+                onRadioInfoLegacy = {
+                    openFirst(
+                        component("com.android.settings", "com.android.settings.RadioInfo"),
+                        component("com.android.settings", "com.android.settings.Settings\$RadioInfoActivity"),
+                    )
+                },
+                onTestingMenu = {
+                    openFirst(
+                        component("com.android.settings", "com.android.settings.TestingSettings"),
+                        component("com.android.settings", "com.android.settings.Settings\$TestingSettingsActivity"),
+                    )
+                },
+                onStandardSettings = {
+                    openFirst(
+                        Intent(Settings.ACTION_NETWORK_OPERATOR_SETTINGS),
+                        Intent(Settings.ACTION_DATA_ROAMING_SETTINGS),
+                        Intent(Settings.ACTION_WIRELESS_SETTINGS),
+                    )
+                },
+                onBack = { pages.removeAt(pages.lastIndex) },
+            )
+        }
+    }
+
+    private fun applySetting(c: SettingChange) {
+        when (c) {
+            is SettingChange.Theme -> { prefs.themeMode = c.mode; applySystemBars(c.mode) }
+            is SettingChange.CycleDay -> prefs.cycleDay = c.day
+            is SettingChange.Quota -> prefs.quotaGb = c.gb
+            is SettingChange.QuotaAlert -> prefs.quotaAlertOn = c.on
+            is SettingChange.Ping -> { prefs.pingOn = c.on; if (!c.on) ping = null }
+            is SettingChange.PingHost -> { prefs.pingHost = c.host; ping = null }
+            is SettingChange.BgAlert -> prefs.bgAlertOn = c.on
+            is SettingChange.BgAlertMb -> prefs.bgAlertMb = c.mb
+            is SettingChange.Weekly -> prefs.weeklyOn = c.on
+            is SettingChange.Floating -> { prefs.floatOn = c.on; MonitorService.refreshTile(this) }
+            is SettingChange.SpeedTestTab -> prefs.speedTestOn = c.on
+            is SettingChange.OperatorCard -> prefs.operatorCardOn = c.on
+            is SettingChange.ShareOn -> prefs.shareOn = c.on
+            is SettingChange.PublicIpOn -> prefs.publicIpOn = c.on
+        }
+        settings = readSettings()
+    }
+
+    private fun loadIp() {
+        ip = IpState.Loading
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) { fetchPublicIp() }
+            ip = if (r != null) IpState.Ready(r) else IpState.Failed
+        }
+    }
+
+    private fun startTest() {
+        if (testJob?.isActive == true) return
+        testJob = lifecycleScope.launch {
+            try {
+                testState = TestState.Running("Ping", null, null, null, 0.0)
+                val p = SpeedTest.ping() ?: error("ping gagal")
+                testState = TestState.Running("Unduh", p, null, null, 0.0)
+                val d = SpeedTest.download { v -> testState = TestState.Running("Unduh", p, null, null, v) }
+                testState = TestState.Running("Unggah", p, d, null, 0.0)
+                val u = SpeedTest.upload { v -> testState = TestState.Running("Unggah", p, d, null, v) }
+                val r = SpeedResult(System.currentTimeMillis(), p, d, u, net.activeLabel())
+                prefs.speedTests = listOf(r) + prefs.speedTests
+                testHistory = prefs.speedTests
+                testState = TestState.Done(r)
+            } catch (e: CancellationException) {
+                testState = TestState.Idle
+                throw e
+            } catch (e: Exception) {
+                testState = TestState.Failed
+            }
+        }
+    }
+
+    private fun shareSummary() {
+        val s = snap ?: return
+        lifecycleScope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                val apps = reader.perApp(s.cycleFrom, LocalDate.now()).filter { it.pkg != null }
+                ShareCard.render(s, apps)
+            }
+            try {
+                ShareCard.share(this@MainActivity, bmp)
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, "Tidak bisa membagikan gambar", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /** Buka Cassanova Kuota bila terpasang; bila belum, buka halaman unduhannya. */
+    private fun openOperator() {
+        val launch = packageManager.getLaunchIntentForPackage(CASSANOVA_KUOTA)
+        if (launch != null) {
+            startActivity(launch)
+        } else {
+            Toast.makeText(this, "Cassanova Kuota belum terpasang", Toast.LENGTH_SHORT).show()
+            openUrl("https://github.com/amiercassanova-21/cassanova-kuota/releases")
         }
     }
 
@@ -169,11 +384,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun component(pkg: String, cls: String) = Intent(Intent.ACTION_MAIN).apply { component = ComponentName(pkg, cls) }
+
+    /** Buka layar pertama yang tersedia di HP ini (sama seperti menu jaringan seluler Amier Singbox). */
+    private fun openFirst(vararg intents: Intent) {
+        for (i in intents) {
+            try {
+                startActivity(i)
+                return
+            } catch (_: ActivityNotFoundException) {
+            } catch (_: SecurityException) {
+            }
+        }
+        Toast.makeText(this, "Menu ini tidak tersedia di HP kamu", Toast.LENGTH_LONG).show()
+    }
+
     private fun openUrl(url: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (e: ActivityNotFoundException) {
             // Tidak ada browser.
+        }
+    }
+
+    private fun openOverlayPermission() {
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        } catch (e: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
         }
     }
 
@@ -204,5 +442,9 @@ class MainActivity : ComponentActivity() {
         } catch (e: ActivityNotFoundException) {
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
+    }
+
+    private companion object {
+        const val CASSANOVA_KUOTA = "id.cassanova.cekkuota"
     }
 }

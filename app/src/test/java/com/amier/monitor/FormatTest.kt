@@ -76,4 +76,31 @@ class FormatTest {
         assertEquals(0f, parseGb("abc"))
         assertEquals(0f, parseGb(""))
     }
+
+    @Test fun alamatPing() {
+        assertEquals("1.1.1.1" to 443, parseHostPort("1.1.1.1"))
+        assertEquals("vps.contoh.id" to 22, parseHostPort(" vps.contoh.id:22 "))
+        assertEquals(null, parseHostPort(""))
+        assertEquals(null, parseHostPort("host:99999"))
+        assertEquals(null, parseHostPort("ho st"))
+    }
+
+    @Test fun sinyalDanMingguan() {
+        assertEquals("Sangat baik", signalQuality(4))
+        assertEquals("Sangat lemah", signalQuality(0))
+        assertEquals(4, wifiLevel(-50))
+        assertEquals(1, wifiLevel(-85))
+        assertEquals("naik 15% dari minggu lalu", weeklyChange(115, 100))
+        assertEquals("turun 50% dari minggu lalu", weeklyChange(50, 100))
+        assertEquals("belum ada data minggu lalu", weeklyChange(50, 0))
+    }
+
+    @Test fun tesKecepatan() {
+        assertEquals(8.0, mbps(1_000_000, 1_000_000_000), 0.0001)
+        assertEquals("8,00 Mbps", formatMbps(8.0))
+        assertEquals("245 Mbps", formatMbps(245.4))
+        val r = SpeedResult(1700000000000, 23, 45.5, 12.25, "WiFi")
+        assertEquals(r, SpeedResult.decode(r.encode()))
+        assertEquals(null, SpeedResult.decode("rusak"))
+    }
 }

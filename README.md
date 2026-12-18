@@ -7,7 +7,12 @@ Aplikasi Android untuk memantau pemakaian data dan kecepatan jaringan.
 - **Riwayat** per tanggal dan per aplikasi (Siklus ini / 30 hari / Siklus lalu)
 - **Batas kuota paket** dengan peringatan 50%, 75%, 90%, dan 100%
 - **Widget** layar utama dan **tombol cepat** (Quick Settings)
+- Tab **Jaringan**: kekuatan sinyal, VPN, ping, IP publik, dan **kunci jaringan** (Info radio)
+- **Ping live** di notifikasi, **tes kecepatan**, **speed meter melayang**
+- Peringatan **aplikasi boros** di latar belakang & **ringkasan mingguan**
+- Pintasan **sisa kuota operator** (Cassanova Kuota) & **bagikan ringkasan** sebagai gambar
 - Cek update langsung dari aplikasi
+- Setiap fitur bisa dinyalakan/dimatikan di Pengaturan
 
 Angka pemakaian diambil dari `NetworkStatsManager`, sumber yang sama dengan Setelan → Penggunaan data.
 

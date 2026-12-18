@@ -3,10 +3,11 @@ package com.amier.monitor
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 
-/** Tombol cepat di panel atas HP: menyalakan/mematikan notifikasi & kecepatan di status bar. */
+/** Tombol cepat di panel atas HP: menyalakan/mematikan speed meter melayang. */
 class MonitorTile : TileService() {
 
     override fun onStartListening() {
@@ -17,16 +18,14 @@ class MonitorTile : TileService() {
     override fun onClick() {
         super.onClick()
         val prefs = Prefs(this)
-        if (MonitorService.running) {
-            prefs.monitorOn = false
-            MonitorService.stop(this)
-            MonitorService.running = false
-        } else {
-            prefs.monitorOn = true
-            // Bila sistem melarang service dinyalakan dari tombol ini, buka aplikasi (yang lalu menyalakannya).
-            if (!MonitorService.start(this)) openApp()
-            else MonitorService.running = true
+        if (!prefs.floatOn && !Settings.canDrawOverlays(this)) {
+            // Belum ada izin "tampil di atas aplikasi lain": buka aplikasi untuk memintanya.
+            prefs.floatOn = true
+            openApp()
+            return
         }
+        prefs.floatOn = !prefs.floatOn
+        if (!MonitorService.running) MonitorService.start(this)
         render()
     }
 
@@ -42,10 +41,10 @@ class MonitorTile : TileService() {
 
     private fun render() {
         val tile = qsTile ?: return
-        val on = MonitorService.running
+        val on = Prefs(this).floatOn && Settings.canDrawOverlays(this)
         tile.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.label = getString(R.string.app_name)
-        tile.subtitle = if (on) "Nyala" else "Mati"
+        tile.label = "Speed meter"
+        tile.subtitle = if (on) "Melayang" else "Mati"
         tile.updateTile()
     }
 }
