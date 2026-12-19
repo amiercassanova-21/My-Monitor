@@ -138,7 +138,7 @@ class ScreensTest {
         val state = SettingsState(
             themeMode = Prefs.THEME_DARK, cycleDay = 1, quotaGb = 100f, quotaAlertOn = true,
             pingOn = true, pingHost = "1.1.1.1", bgAlertOn = true, bgAlertMb = 500, weeklyOn = true,
-            floatOn = false, floatAllowed = false, speedTestOn = true,
+            floatOn = false, floatAllowed = false, speedTestOn = true, speedGraphOn = true, signalLogOn = true,
             shareOn = true, publicIpOn = true, batteryFree = false,
         )
         rule.setContent {
@@ -173,12 +173,19 @@ class ScreensTest {
                     info = info, ping = 32, pingOn = true, pingHost = "1.1.1.1",
                     ip = IpState.Ready(PublicIp("203.0.113.7", "PT XL Axiata", "Jakarta, Indonesia")),
                     onRefreshIp = {}, onOpenCellular = {},
+                    speedHistory = (0 until 60).map { Speed(((kotlin.math.sin(it / 6.0) + 1.3) * 900_000).toLong(), ((kotlin.math.cos(it / 5.0) + 1.2) * 150_000).toLong()) },
+                    signalLog = (0 until 20).map { h ->
+                        SignalHour(hourKey(java.time.LocalDateTime.of(2026, 12, 19, 10, 0).minusHours((19 - h).toLong())), -118 + (h * 37 % 45), 60)
+                    },
+                    now = java.time.LocalDateTime.of(2026, 12, 19, 10, 30),
                 )
             }
         }
         // "-97 dBm" tampil dua kali: angka utama & baris RSRP.
         rule.onAllNodesWithText("-97 dBm").assertCountEquals(2)
-        rule.onNodeWithText("32 ms").assertIsDisplayed()
+        rule.onNodeWithText("32 ms").assertExists()
+        rule.onNodeWithText("Kecepatan 60 detik terakhir").assertIsDisplayed()
+        rule.onNodeWithText("Riwayat sinyal 24 jam").assertExists()
         shot("8-jaringan")
     }
 
@@ -209,6 +216,9 @@ class ScreensTest {
         }
         rule.onNodeWithText("By: Amier Cassanova").assertIsDisplayed()
         rule.onNodeWithText("Kamu sudah memakai versi terbaru.").assertIsDisplayed()
+        // Catatan perubahan hanya versi terbaru.
+        rule.onNodeWithText(CHANGELOG.first().first).assertExists()
+        rule.onAllNodesWithText("1.0.0").assertCountEquals(0)
         rule.onAllNodesWithText("build", substring = true, ignoreCase = true).assertCountEquals(0)
         rule.onAllNodesWithText("Halaman rilis GitHub").assertCountEquals(0)
         shot("6-tentang")

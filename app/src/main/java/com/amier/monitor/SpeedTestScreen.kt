@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -56,7 +55,7 @@ fun SpeedTestScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Card(Modifier.fillMaxWidth()) {
+            AppCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val (label, big) = when (state) {
                         is TestState.Running -> state.phase to formatMbps(state.live)
@@ -106,7 +105,7 @@ fun SpeedTestScreen(
                 }
             }
             if (history.isNotEmpty()) {
-                Card(Modifier.fillMaxWidth()) {
+                AppCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp)) {
                         Text("Riwayat tes", style = MaterialTheme.typography.titleMedium)
                         val fmt = DateTimeFormatter.ofPattern("d MMM, HH.mm", ID_LOCALE)

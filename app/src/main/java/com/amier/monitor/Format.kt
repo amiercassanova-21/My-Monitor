@@ -152,3 +152,40 @@ data class SpeedResult(val time: Long, val pingMs: Long, val down: Double, val u
         }
     }
 }
+
+/** Rata-rata kekuatan sinyal seluler dalam satu jam. [hour] contoh "2026-12-19T10". */
+data class SignalHour(val hour: String, val avgDbm: Int, val samples: Int) {
+    fun encode() = "$hour|$avgDbm|$samples"
+
+    companion object {
+        fun decode(s: String): SignalHour? {
+            val p = s.split("|")
+            if (p.size != 3) return null
+            return SignalHour(p[0], p[1].toIntOrNull() ?: return null, p[2].toIntOrNull() ?: return null)
+        }
+    }
+}
+
+/** Kunci jam untuk riwayat sinyal, contoh "2026-12-19T10". */
+fun hourKey(t: java.time.LocalDateTime): String = String.format(Locale.ROOT, "%sT%02d", t.toLocalDate(), t.hour)
+
+/** Tambah satu sampel dBm ke riwayat (rata-rata berjalan per jam); simpan [keep] jam terakhir (bawaan 7 hari). */
+fun addSignalSample(log: List<SignalHour>, hour: String, dbm: Int, keep: Int = 168): List<SignalHour> {
+    val last = log.lastOrNull()
+    val updated = if (last != null && last.hour == hour) {
+        val avg = ((last.avgDbm.toLong() * last.samples + dbm) / (last.samples + 1)).toInt()
+        log.dropLast(1) + last.copy(avgDbm = avg, samples = last.samples + 1)
+    } else {
+        log + SignalHour(hour, dbm, 1)
+    }
+    return updated.takeLast(keep)
+}
+
+/** Perkiraan level 0–4 dari dBm seluler (ambang umum RSRP LTE). */
+fun cellLevelOf(dbm: Int): Int = when {
+    dbm >= -85 -> 4
+    dbm >= -95 -> 3
+    dbm >= -105 -> 2
+    dbm >= -115 -> 1
+    else -> 0
+}

@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -133,7 +132,7 @@ fun HistoryScreen(
 private fun SummaryCard(days: List<DayUsage>, selected: Int?, onSelect: (Int) -> Unit) {
     val mobile = days.sumOf { it.usage.mobile }
     val wifi = days.sumOf { it.usage.wifi }
-    Card(Modifier.fillMaxWidth()) {
+    AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
             val sel = selected?.let { days.getOrNull(it) }
             Text(

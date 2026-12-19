@@ -72,6 +72,7 @@ class MonitorService : Service() {
         val reader = UsageReader(this)
         val prefs = Prefs(this)
         val float = FloatMeter(this, prefs).also { floatMeter = it }
+        val netReader = NetReader(this)
         var snap: Snapshot? = null
         var tick = 0
         while (scope.isActive) {
@@ -93,6 +94,12 @@ class MonitorService : Service() {
             val showFloat = prefs.floatOn
             main.post {
                 if (showFloat) { float.show(); float.update(speed) } else float.hide()
+            }
+            // Riwayat sinyal: satu sampel tiap menit, dirata-rata per jam.
+            if (tick % 60 == 15 && prefs.signalLogOn) {
+                netReader.read().cellDbm?.let { dbm ->
+                    prefs.signalLog = addSignalSample(prefs.signalLog, hourKey(LocalDateTime.now()), dbm)
+                }
             }
             // Peringatan aplikasi boros tiap 30 menit; ringkasan mingguan dicek tiap menit.
             if (tick % 1800 == 60 && prefs.bgAlertOn && reader.hasAccess()) checkBackground(prefs, reader)

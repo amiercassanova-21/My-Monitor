@@ -2,6 +2,6 @@
 <resources>
     <!-- Latar gelap sejak awal supaya tidak ada kilatan putih saat app dibuka di mode gelap. -->
     <style name="Theme.Monitor" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#FF121414</item>
+        <item name="android:windowBackground">#FF000000</item>
     </style>
 </resources>

@@ -251,6 +251,15 @@ class Prefs(ctx: Context) {
         get() = sp.getString("weekly_sent", "") ?: ""
         set(v) = sp.edit().putString("weekly_sent", v).apply()
 
+    /** Grafik kecepatan live 60 detik di tab Jaringan. */
+    var speedGraphOn: Boolean get() = bool("speed_graph_on", true); set(v) = setBool("speed_graph_on", v)
+
+    /** Riwayat sinyal per jam (dicatat service tiap menit). */
+    var signalLogOn: Boolean get() = bool("signal_log_on", true); set(v) = setBool("signal_log_on", v)
+    var signalLog: List<SignalHour>
+        get() = (sp.getString("signal_log", "") ?: "").split(";").mapNotNull(SignalHour::decode)
+        set(v) = sp.edit().putString("signal_log", v.joinToString(";") { it.encode() }).apply()
+
     /** Riwayat tes kecepatan, terbaru di depan (lihat [SpeedResult.encode]). */
     var speedTests: List<SpeedResult>
         get() = (sp.getString("speed_tests", "") ?: "").split(";").mapNotNull(SpeedResult::decode)

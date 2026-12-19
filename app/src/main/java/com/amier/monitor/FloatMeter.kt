@@ -35,7 +35,8 @@ class FloatMeter(private val ctx: Context, private val prefs: Prefs) {
             setPadding(h, v, h, v)
             background = GradientDrawable().apply {
                 cornerRadius = 14 * density
-                setColor(0xCC101414.toInt())
+                setColor(0xE6000000.toInt())
+                setStroke((1 * density).toInt().coerceAtLeast(1), 0xFF262626.toInt())
             }
             text = "↓ 0 KB/s  ↑ 0 KB/s"
         }

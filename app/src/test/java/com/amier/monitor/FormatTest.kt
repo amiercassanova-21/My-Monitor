@@ -103,4 +103,22 @@ class FormatTest {
         assertEquals(r, SpeedResult.decode(r.encode()))
         assertEquals(null, SpeedResult.decode("rusak"))
     }
+
+    @Test fun riwayatSinyal() {
+        var log = emptyList<SignalHour>()
+        log = addSignalSample(log, "2026-12-19T10", -90)
+        log = addSignalSample(log, "2026-12-19T10", -100)
+        assertEquals(listOf(SignalHour("2026-12-19T10", -95, 2)), log)
+        log = addSignalSample(log, "2026-12-19T11", -80)
+        assertEquals(2, log.size)
+        assertEquals(SignalHour("2026-12-19T11", -80, 1), log.last())
+        // Hanya [keep] jam terakhir yang disimpan.
+        assertEquals(listOf("b", "c"), addSignalSample(listOf(SignalHour("a", -1, 1), SignalHour("b", -1, 1)), "c", -1, keep = 2).map { it.hour })
+        assertEquals(log.first(), SignalHour.decode(log.first().encode()))
+        assertEquals(null, SignalHour.decode("x"))
+        assertEquals("2026-12-19T09", hourKey(java.time.LocalDateTime.of(2026, 12, 19, 9, 41)))
+        assertEquals(4, cellLevelOf(-80))
+        assertEquals(2, cellLevelOf(-100))
+        assertEquals(0, cellLevelOf(-120))
+    }
 }

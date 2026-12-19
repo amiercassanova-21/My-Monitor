@@ -26,7 +26,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
@@ -76,6 +78,8 @@ class MainActivity : ComponentActivity() {
     private var testState by mutableStateOf<TestState>(TestState.Idle)
     private var testHistory by mutableStateOf<List<SpeedResult>>(emptyList())
     private var testJob: Job? = null
+    private var speedHistory by mutableStateOf<List<Speed>>(emptyList())
+    private var signalLog by mutableStateOf<List<SignalHour>>(emptyList())
     private val icons = HashMap<String, ImageBitmap?>()
 
     private fun readSettings() = SettingsState(
@@ -93,6 +97,8 @@ class MainActivity : ComponentActivity() {
         speedTestOn = prefs.speedTestOn,
         shareOn = prefs.shareOn,
         publicIpOn = prefs.publicIpOn,
+        speedGraphOn = prefs.speedGraphOn,
+        signalLogOn = prefs.signalLogOn,
         batteryFree = batteryFree,
     )
 
@@ -115,7 +121,9 @@ class MainActivity : ComponentActivity() {
                 var tick = 0
                 while (true) {
                     speed = meter.sample()
+                    speedHistory = (speedHistory + speed).takeLast(GRAPH_POINTS)
                     if (tick % 2 == 0) netInfo = net.read()
+                    if (tick % 60 == 0) signalLog = prefs.signalLog
                     if (tick % 5 == 0) {
                         hasAccess = reader.hasAccess()
                         batteryFree = power.isIgnoringBatteryOptimizations(packageName)
@@ -167,6 +175,8 @@ class MainActivity : ComponentActivity() {
                 } else {
                     Column(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f)) { TabContent(s) }
+                        // Tema gelap pekat: garis tipis pemisah tab bawah dari isi (semua sama-sama hitam).
+                        if (LocalAmoled.current) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         NavigationBar {
                             NavigationBarItem(
                                 selected = tab == Tab.HOME, onClick = { tab = Tab.HOME },
@@ -227,6 +237,8 @@ class MainActivity : ComponentActivity() {
                 ip = ip,
                 onRefreshIp = ::loadIp,
                 onOpenCellular = { pages.add(Page.CELLULAR) },
+                speedHistory = if (s.speedGraphOn) speedHistory else null,
+                signalLog = if (s.signalLogOn) signalLog else null,
                 insets = noInsets,
             )
             Tab.TEST -> SpeedTestScreen(
@@ -299,6 +311,8 @@ class MainActivity : ComponentActivity() {
             is SettingChange.SpeedTestTab -> prefs.speedTestOn = c.on
             is SettingChange.ShareOn -> prefs.shareOn = c.on
             is SettingChange.PublicIpOn -> prefs.publicIpOn = c.on
+            is SettingChange.SpeedGraph -> prefs.speedGraphOn = c.on
+            is SettingChange.SignalLog -> { prefs.signalLogOn = c.on; signalLog = prefs.signalLog }
         }
         settings = readSettings()
     }

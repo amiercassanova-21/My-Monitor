@@ -51,6 +51,12 @@ object UpdateChecker {
 
 /** Catatan perubahan per versi (terbaru di atas). */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "1.3.0" to listOf(
+        "Tema gelap pekat: hitam murni (AMOLED) dengan garis tepi tipis",
+        "Grafik kecepatan live 60 detik di tab Jaringan",
+        "Riwayat sinyal per jam di tab Jaringan (jam sinyal terbaik & terburuk)",
+        "Catatan perubahan hanya menampilkan versi terbaru",
+    ),
     "1.2.1" to listOf(
         "Perbaikan tes kecepatan: unduh & unggah per potongan, server cadangan bila Cloudflare menolak",
         "Perbaikan IP publik: tiga sumber cadangan",

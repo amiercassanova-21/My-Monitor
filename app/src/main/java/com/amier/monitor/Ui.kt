@@ -3,12 +3,14 @@ package com.amier.monitor
 import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -51,10 +53,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.CardColors
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,15 +85,74 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.time.format.TextStyle as DateTextStyle
 
+/** true saat tema gelap pekat (AMOLED) aktif; kartu & strip lalu diberi garis tepi tipis. */
+val LocalAmoled = staticCompositionLocalOf { false }
+
+private val AmoledLine = Color(0xFF262626)
+
+/**
+ * Tema gelap pekat (G1): semua permukaan hitam murni #000 agar piksel AMOLED mati & hemat baterai.
+ * Kedalaman dibuat dengan garis tepi tipis, bukan bayangan (bayangan tak terlihat di hitam).
+ * Teks abu sangat terang (bukan putih murni) supaya tidak "meluber" di atas hitam.
+ */
+private val AmoledScheme = darkColorScheme(
+    primary = Color(0xFF5EEAD4),
+    onPrimary = Color(0xFF00201C),
+    primaryContainer = Color(0xFF0F3D38),
+    onPrimaryContainer = Color(0xFFCCFBF1),
+    secondary = Color(0xFF9AD1C8),
+    onSecondary = Color(0xFF00201C),
+    secondaryContainer = Color(0xFF16302C),
+    onSecondaryContainer = Color(0xFFCCFBF1),
+    tertiary = Color(0xFFB4A9F5),
+    onTertiary = Color(0xFF1E1650),
+    background = Color.Black,
+    onBackground = Color(0xFFE6E6E6),
+    surface = Color.Black,
+    onSurface = Color(0xFFE6E6E6),
+    surfaceVariant = Color(0xFF1A1A1A),
+    onSurfaceVariant = Color(0xFF9AA3A1),
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color.Black,
+    surfaceContainer = Color.Black,
+    surfaceContainerHigh = Color(0xFF121212),
+    surfaceContainerHighest = Color.Black,
+    surfaceBright = Color(0xFF1A1A1A),
+    surfaceDim = Color.Black,
+    outline = Color(0xFF3A3A3A),
+    outlineVariant = AmoledLine,
+    error = Color(0xFFFF8A80),
+    errorContainer = Color(0xFF3B1212),
+    onErrorContainer = Color(0xFFFFDAD6),
+    inverseSurface = Color(0xFFE6E6E6),
+    inverseOnSurface = Color.Black,
+)
+
 @Composable
 fun AppTheme(dark: Boolean, content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val scheme = when {
-        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        dark -> darkColorScheme(primary = Color(0xFF5EEAD4), tertiary = Color(0xFFB4A9F5))
+        dark -> AmoledScheme
+        Build.VERSION.SDK_INT >= 31 -> dynamicLightColorScheme(ctx)
         else -> lightColorScheme(primary = Color(0xFF0F766E), tertiary = Color(0xFF5B4FC4))
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    CompositionLocalProvider(LocalAmoled provides dark) {
+        MaterialTheme(colorScheme = scheme, content = content)
+    }
+}
+
+/** Garis tepi kartu di tema gelap pekat; null di tema terang. */
+@Composable
+fun amoledBorder(): BorderStroke? = if (LocalAmoled.current) BorderStroke(1.dp, AmoledLine) else null
+
+/** Card yang otomatis bergaris tepi di tema gelap pekat. */
+@Composable
+fun AppCard(
+    modifier: Modifier = Modifier,
+    colors: CardColors = CardDefaults.cardColors(),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(modifier = modifier, colors = colors, border = amoledBorder(), content = content)
 }
 
 // ───────────────────────────── Bagian bersama ─────────────────────────────
@@ -274,7 +337,7 @@ fun HomeScreen(
 
 @Composable
 private fun UpdateCard(r: Release, onUpdate: (Release) -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+    AppCard(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Versi baru tersedia", style = MaterialTheme.typography.titleMedium)
@@ -287,7 +350,7 @@ private fun UpdateCard(r: Release, onUpdate: (Release) -> Unit) {
 
 @Composable
 private fun AccessCard(onOpen: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+    AppCard(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Izin dibutuhkan", style = MaterialTheme.typography.titleMedium)
             Text(
@@ -304,7 +367,8 @@ private fun AccessCard(onOpen: () -> Unit) {
 private fun SpeedStrip(speed: Speed) {
     Surface(
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (LocalAmoled.current) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = amoledBorder(),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -320,7 +384,7 @@ private fun SpeedStrip(speed: Speed) {
 
 @Composable
 private fun TodayCard(snap: Snapshot?, quotaGb: Float) {
-    Card(Modifier.fillMaxWidth()) {
+    AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
             Text("Hari ini", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
@@ -370,7 +434,7 @@ private fun TodayCard(snap: Snapshot?, quotaGb: Float) {
 
 @Composable
 private fun WeekCard(week: List<DayUsage>, onOpenHistory: () -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable(onClick = onOpenHistory)) {
+    AppCard(Modifier.fillMaxWidth().clickable(onClick = onOpenHistory)) {
         Column(Modifier.padding(20.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("7 hari terakhir", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -412,6 +476,8 @@ data class SettingsState(
     val speedTestOn: Boolean,
     val shareOn: Boolean,
     val publicIpOn: Boolean,
+    val speedGraphOn: Boolean,
+    val signalLogOn: Boolean,
     val batteryFree: Boolean,
 )
 
@@ -430,6 +496,8 @@ sealed interface SettingChange {
     data class SpeedTestTab(val on: Boolean) : SettingChange
     data class ShareOn(val on: Boolean) : SettingChange
     data class PublicIpOn(val on: Boolean) : SettingChange
+    data class SpeedGraph(val on: Boolean) : SettingChange
+    data class SignalLog(val on: Boolean) : SettingChange
 }
 
 private fun themeLabel(mode: String) = when (mode) {
@@ -497,6 +565,10 @@ fun SettingsScreen(
                     onChange(SettingChange.ShareOn(it))
                 }
                 SwitchRow("IP publik di tab Jaringan", "Menampilkan IP & penyedia internet", state.publicIpOn) { onChange(SettingChange.PublicIpOn(it)) }
+                SwitchRow("Grafik kecepatan live", "Grafik unduh & unggah 60 detik di tab Jaringan", state.speedGraphOn) {
+                    onChange(SettingChange.SpeedGraph(it))
+                }
+                SwitchRow("Riwayat sinyal", "Catat kekuatan sinyal tiap jam (tab Jaringan)", state.signalLogOn) { onChange(SettingChange.SignalLog(it)) }
             }
             Group("Jaringan") {
                 NavRow("Kunci jaringan", "Info radio & menu jaringan seluler (pilih 4G/5G)", onOpenCellular)
@@ -565,7 +637,7 @@ private fun Group(title: String, content: @Composable () -> Unit) {
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
     )
-    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(vertical = 4.dp)) { content() } }
+    AppCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(vertical = 4.dp)) { content() } }
 }
 
 @Composable
@@ -728,7 +800,7 @@ fun AboutScreen(
             )
             Text("By: Amier Cassanova", style = MaterialTheme.typography.titleSmall)
 
-            Card(Modifier.fillMaxWidth()) {
+            AppCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Pembaruan", style = MaterialTheme.typography.titleMedium)
                     Text(
@@ -751,10 +823,10 @@ fun AboutScreen(
                 }
             }
 
-            Card(Modifier.fillMaxWidth()) {
+            AppCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Text("Catatan perubahan", style = MaterialTheme.typography.titleMedium)
-                    CHANGELOG.forEach { (version, items) ->
+                    CHANGELOG.take(1).forEach { (version, items) ->
                         Text(version, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
                         items.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp)) }
                     }

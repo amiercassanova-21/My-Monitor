@@ -1,5 +1,6 @@
 package com.amier.monitor
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +21,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,10 +32,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.time.LocalDateTime
 
 /** Status IP publik di tab Jaringan. */
 sealed interface IpState {
@@ -54,6 +61,9 @@ fun NetworkScreen(
     ip: IpState?,
     onRefreshIp: () -> Unit,
     onOpenCellular: () -> Unit,
+    speedHistory: List<Speed>? = null,
+    signalLog: List<SignalHour>? = null,
+    now: LocalDateTime = LocalDateTime.now(),
     insets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
 ) {
     Scaffold(contentWindowInsets = insets, topBar = { BackBar("Jaringan", null) }) { pad ->
@@ -75,7 +85,9 @@ fun NetworkScreen(
             if (info?.wifiDbm != null) {
                 SignalCard("WiFi", "Terhubung", info.wifiDbm, wifiLevel(info.wifiDbm), emptyList())
             }
-            Card(Modifier.fillMaxWidth()) {
+            if (speedHistory != null) SpeedGraphCard(speedHistory)
+            if (signalLog != null) SignalHistoryCard(signalLog, now)
+            AppCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp)) {
                     Text("Koneksi", style = MaterialTheme.typography.titleMedium)
                     KeyValue("Jaringan aktif", info?.active ?: "—")
@@ -99,7 +111,7 @@ fun NetworkScreen(
                     }
                 }
             }
-            Card(Modifier.fillMaxWidth().clickable(onClick = onOpenCellular)) {
+            AppCard(Modifier.fillMaxWidth().clickable(onClick = onOpenCellular)) {
                 Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Kunci jaringan", style = MaterialTheme.typography.titleMedium)
@@ -119,7 +131,7 @@ fun NetworkScreen(
 
 @Composable
 private fun SignalCard(title: String, subtitle: String, dbm: Int?, level: Int, detail: List<Pair<String, String>>) {
-    Card(Modifier.fillMaxWidth()) {
+    AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -140,6 +152,101 @@ private fun SignalCard(title: String, subtitle: String, dbm: Int?, level: Int, d
             if (detail.isNotEmpty()) {
                 HorizontalDivider(Modifier.padding(vertical = 12.dp))
                 detail.forEach { (k, v) -> KeyValue(k, v) }
+            }
+        }
+    }
+}
+
+/** Grafik garis kecepatan unduh & unggah 60 detik terakhir. */
+@Composable
+private fun SpeedGraphCard(history: List<Speed>) {
+    val down = mobileColor()
+    val up = wifiColor()
+    val grid = MaterialTheme.colorScheme.outlineVariant
+    val max = (history.maxOfOrNull { maxOf(it.down, it.up) } ?: 0L).coerceAtLeast(125_000L) // min. skala 1 Mbps
+    AppCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Kecepatan 60 detik terakhir", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text("maks ${formatSpeed(max)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(12.dp))
+            Canvas(Modifier.fillMaxWidth().height(110.dp)) {
+                for (i in 0..3) {
+                    val y = size.height * i / 3f
+                    drawLine(grid, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                }
+                fun line(values: List<Long>, color: Color) {
+                    if (values.size < 2) return
+                    val step = size.width / (GRAPH_POINTS - 1)
+                    val x0 = size.width - (values.size - 1) * step
+                    val path = Path()
+                    values.forEachIndexed { i, v ->
+                        val x = x0 + i * step
+                        val y = size.height - (v.toFloat() / max) * size.height
+                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    drawPath(path, color, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
+                line(history.map { it.up }, up)
+                line(history.map { it.down }, down)
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                val last = history.lastOrNull() ?: Speed(0, 0)
+                Legend("Unduh", down, formatSpeed(last.down))
+                Legend("Unggah", up, formatSpeed(last.up))
+            }
+        }
+    }
+}
+
+/** Riwayat sinyal seluler 24 jam terakhir: satu batang per jam, warna sesuai kualitas. */
+@Composable
+private fun SignalHistoryCard(log: List<SignalHour>, now: LocalDateTime) {
+    val hours = (23 downTo 0).map { now.minusHours(it.toLong()) }
+    val byHour = log.associateBy { it.hour }
+    val slots = hours.map { byHour[hourKey(it)] }
+    val good = mobileColor()
+    val mid = Color(0xFFE0A100)
+    val bad = MaterialTheme.colorScheme.error
+    val empty = MaterialTheme.colorScheme.surfaceVariant
+    val known = slots.filterNotNull()
+    AppCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp)) {
+            Text("Riwayat sinyal 24 jam", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(12.dp))
+            Canvas(Modifier.fillMaxWidth().height(90.dp)) {
+                val slot = size.width / slots.size
+                val bw = slot * 0.7f
+                slots.forEachIndexed { i, h ->
+                    val x = i * slot + (slot - bw) / 2
+                    if (h == null) {
+                        drawRect(empty, Offset(x, size.height - 3.dp.toPx()), Size(bw, 3.dp.toPx()))
+                    } else {
+                        // -125 dBm (sangat lemah) .. -65 dBm (sangat kuat)
+                        val f = ((h.avgDbm + 125f) / 60f).coerceIn(0.08f, 1f)
+                        val lv = cellLevelOf(h.avgDbm)
+                        val color = if (lv >= 3) good else if (lv >= 2) mid else bad
+                        drawRect(color, Offset(x, size.height * (1 - f)), Size(bw, size.height * f))
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(String.format(ID_LOCALE, "%02d.00", hours.first().hour), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Sekarang", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (known.isEmpty()) {
+                Text(
+                    "Belum ada data. Riwayat terisi otomatis setiap menit saat pemantau berjalan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+            } else {
+                val best = known.maxBy { it.avgDbm }
+                val worst = known.minBy { it.avgDbm }
+                KeyValue("Terbaik", "pukul ${best.hour.takeLast(2)}.00 · ${best.avgDbm} dBm")
+                KeyValue("Terburuk", "pukul ${worst.hour.takeLast(2)}.00 · ${worst.avgDbm} dBm")
             }
         }
     }
@@ -213,7 +320,7 @@ fun CellularScreen(
 
 @Composable
 private fun MenuCard(icon: Int, title: String, subtitle: String, onClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    AppCard(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primaryContainer),
@@ -230,3 +337,6 @@ private fun MenuCard(icon: Int, title: String, subtitle: String, onClick: () -> 
         }
     }
 }
+
+/** Jumlah titik grafik kecepatan (detik). */
+const val GRAPH_POINTS = 60
