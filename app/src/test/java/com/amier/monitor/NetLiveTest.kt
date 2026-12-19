@@ -21,7 +21,9 @@ class NetLiveTest {
             out.append("$name: ").append(r.fold({ it.toString() }, { "GAGAL ${it.javaClass.simpleName}: ${it.message}" })).append('\n')
         }
         line("ping") { SpeedTest.ping() }
-        line("unduh Mbps") { SpeedTest.download {} }
+        line("unduh Mbps (urutan cadangan)") { SpeedTest.download {} }
+        // Tiap server unduh diuji sendiri-sendiri.
+        SpeedTest.DOWNLOAD_SOURCES.forEach { url -> line("unduh $url") { SpeedTest.download(listOf(url)) {} } }
         line("unggah Mbps") { SpeedTest.upload {} }
         line("ip publik") { fetchPublicIp() }
         File("build/screenshots").mkdirs()

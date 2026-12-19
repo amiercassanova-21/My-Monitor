@@ -52,7 +52,7 @@ object UpdateChecker {
 /** Catatan perubahan per versi (terbaru di atas). */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
     "1.2.1" to listOf(
-        "Perbaikan tes kecepatan (unduh & unggah per potongan, sesuai server Cloudflare)",
+        "Perbaikan tes kecepatan: unduh & unggah per potongan, server cadangan bila Cloudflare menolak",
         "Perbaikan IP publik: tiga sumber cadangan",
         "Alasan gagal ditampilkan bila tes kecepatan atau IP publik gagal",
         "Gambar bagikan tanpa daftar aplikasi",

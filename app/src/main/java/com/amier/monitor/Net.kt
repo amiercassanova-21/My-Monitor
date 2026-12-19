@@ -201,30 +201,65 @@ object SpeedTest {
     /** Ping: nilai terkecil dari 5 sambungan TCP; null bila semua gagal (tidak menggagalkan tes). */
     suspend fun ping(): Long? = (1..5).mapNotNull { tcpPing("$HOST:443") }.minOrNull()
 
-    /** Unduh selama ±8 detik; [onProgress] menerima Mbps sementara. Melempar IOException berisi alasan bila gagal. */
-    suspend fun download(onProgress: (Double) -> Unit): Double = withContext(Dispatchers.IO) {
+    /**
+     * Server unduh berurutan. Cloudflare membatasi permintaan per IP (HTTP 429), dan IP seluler di Indonesia
+     * dipakai bersama banyak pelanggan, jadi bila ditolak pindah ke server paralel Cloudflare lalu server Singapura.
+     */
+    val DOWNLOAD_SOURCES = listOf(
+        "https://$HOST/__down?bytes=$DOWN_CHUNK",
+        "https://t1.$HOST/__down?bytes=$DOWN_CHUNK",
+        "https://t2.$HOST/__down?bytes=$DOWN_CHUNK",
+        "https://sin-speed.hetzner.com/100MB.bin",
+        "https://sg.lg.speedypage.com/100MB.test",
+    )
+
+    /**
+     * Unduh selama ±8 detik; [onProgress] menerima Mbps sementara.
+     * Bila satu server menolak, pindah ke server berikutnya; bila data sudah sempat terukur, hasil itu dipakai.
+     * Melempar IOException berisi alasan bila semua server gagal.
+     */
+    suspend fun download(sources: List<String> = DOWNLOAD_SOURCES, onProgress: (Double) -> Unit): Double = withContext(Dispatchers.IO) {
         val buf = ByteArray(64 * 1024)
         var total = 0L
-        val start = System.nanoTime()
+        var idx = 0
+        var lastError = ""
+        var start = System.nanoTime()
         var last = start
         while (System.nanoTime() - start < PHASE_NANOS) {
-            val c = httpConn("https://$HOST/__down?bytes=$DOWN_CHUNK", 10_000)
-            try {
-                val code = c.responseCode
-                if (code != 200) throw IOException("Unduh: HTTP $code")
-                c.inputStream.use { input ->
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        total += n
-                        val now = System.nanoTime()
-                        if (now - last > 250_000_000L) { onProgress(mbps(total, now - start)); last = now }
-                        if (now - start > PHASE_NANOS) break
+            coroutineContext.ensureActive()
+            val failure: String? = try {
+                val c = httpConn(sources[idx], 10_000)
+                try {
+                    val code = c.responseCode
+                    if (code != 200) {
+                        "HTTP $code"
+                    } else {
+                        c.inputStream.use { input ->
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                total += n
+                                val now = System.nanoTime()
+                                if (now - last > 250_000_000L) { onProgress(mbps(total, now - start)); last = now }
+                                if (now - start > PHASE_NANOS) break
+                            }
+                        }
+                        null
                     }
+                } finally {
+                    c.disconnect()
                 }
-            } finally {
-                c.disconnect()
+            } catch (e: IOException) {
+                e.message ?: e.javaClass.simpleName
+            }
+            if (failure != null) {
+                lastError = failure
+                if (total > 0) break // sudah ada hasil terukur
+                if (idx == sources.lastIndex) throw IOException("Unduh: semua server gagal ($lastError)")
+                idx++
+                start = System.nanoTime() // waktu tunggu server yang menolak tidak ikut dihitung
+                last = start
             }
         }
         mbps(total, System.nanoTime() - start)

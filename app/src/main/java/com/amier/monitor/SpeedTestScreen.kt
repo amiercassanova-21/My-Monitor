@@ -127,7 +127,7 @@ fun SpeedTestScreen(
                 }
             }
             Text(
-                "Server tes: Cloudflare",
+                "Server tes: Cloudflare (cadangan: Hetzner & SpeedyPage Singapura)",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
