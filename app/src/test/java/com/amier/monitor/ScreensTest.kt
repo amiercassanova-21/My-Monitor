@@ -194,7 +194,13 @@ class ScreensTest {
         shot("8-jaringan")
         rule.onAllNodesWithContentDescription("Arti angka sinyal")[0].performClick()
         rule.onNodeWithText("Kenapa angkanya minus?").assertExists()
-        shot("8b-arti-sinyal")
+        rule.waitForIdle()
+        try {
+            val b = rule.onNode(androidx.compose.ui.test.isDialog()).captureToImage().asAndroidBitmap()
+            File(File("build/screenshots").apply { mkdirs() }, "8b-arti-sinyal.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } catch (e: Throwable) {
+            println("Gambar dialog gagal: $e")
+        }
     }
 
     @Test fun lockBand() {
