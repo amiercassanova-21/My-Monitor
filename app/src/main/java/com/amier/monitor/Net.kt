@@ -297,3 +297,49 @@ object SpeedTest {
         mbps(total, System.nanoTime() - start)
     }
 }
+
+// ───────────────────────────── Sinyal semua SIM ─────────────────────────────
+
+/** Sinyal satu SIM. isData = SIM yang dipakai data seluler. */
+data class SimInfo(val slot: Int, val operator: String, val type: String?, val dbm: Int?, val level: Int, val isData: Boolean)
+
+/** Membaca sinyal semua SIM aktif. Butuh izin READ_PHONE_STATE (melempar SecurityException bila belum ada). */
+class SimReader(ctx: Context) {
+    private val tm = ctx.getSystemService(TelephonyManager::class.java)
+    private val sm = ctx.getSystemService(android.telephony.SubscriptionManager::class.java)
+
+    private fun valid(v: Int) = v != Int.MAX_VALUE && v != Int.MIN_VALUE
+
+    @android.annotation.SuppressLint("MissingPermission")
+    fun read(): List<SimInfo> {
+        val dataSub = android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
+        val subs = sm.activeSubscriptionInfoList ?: return emptyList()
+        return subs.map { info ->
+            val t = tm.createForSubscriptionId(info.subscriptionId)
+            val strengths = try {
+                t.signalStrength?.cellSignalStrengths ?: emptyList()
+            } catch (e: Exception) {
+                emptyList()
+            }
+            val nr = strengths.filterIsInstance<CellSignalStrengthNr>().firstOrNull()
+            val lte = strengths.filterIsInstance<CellSignalStrengthLte>().firstOrNull()
+            val main: CellSignalStrength? = lte ?: nr ?: strengths.firstOrNull()
+            val type = when {
+                nr != null && lte != null -> "5G NSA"
+                nr != null -> "5G"
+                lte != null -> "4G"
+                main is CellSignalStrengthWcdma || main is CellSignalStrengthTdscdma -> "3G"
+                main is CellSignalStrengthGsm || main is CellSignalStrengthCdma -> "2G"
+                else -> null
+            }
+            SimInfo(
+                slot = info.simSlotIndex + 1,
+                operator = t.networkOperatorName?.takeIf { it.isNotBlank() } ?: info.carrierName?.toString() ?: "—",
+                type = type,
+                dbm = main?.dbm?.takeIf { valid(it) && it < 0 },
+                level = main?.level ?: 0,
+                isData = info.subscriptionId == dataSub,
+            )
+        }.sortedBy { it.slot }
+    }
+}

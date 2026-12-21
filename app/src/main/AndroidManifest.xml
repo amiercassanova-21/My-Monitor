@@ -19,6 +19,8 @@
     <!-- Lock band: Android hanya memberi info menara seluler (band & kualitasnya) bila ada izin lokasi. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Kartu "SIM lain" di tab Jaringan: daftar SIM aktif & sinyalnya (opsional, diminta saat dibutuhkan). -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <!-- Nama & ikon aplikasi di daftar pemakaian per aplikasi (Android 11+ menyembunyikan aplikasi lain tanpa izin ini). -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
@@ -72,6 +74,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_speed_info" />
+        </receiver>
+
+        <receiver
+            android:name=".BandWidget"
+            android:exported="false"
+            android:label="Amier Monitor · Band aktif">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_band_info" />
         </receiver>
 
         <provider

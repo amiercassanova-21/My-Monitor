@@ -51,6 +51,12 @@ object UpdateChecker {
 
 /** Catatan perubahan per versi (terbaru di atas). */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "1.5.0" to listOf(
+        "Tes kecepatan mencatat band aktif + perbandingan rata-rata kecepatan per band",
+        "Kualitas koneksi: ping, jitter, dan packet loss dengan penilaian & penjelasan",
+        "Kartu sinyal SIM kedua di tab Jaringan",
+        "Widget layar utama \"Band aktif\"",
+    ),
     "1.4.3" to listOf(
         "Band 5G NSA ditebak dari menara yang sinyalnya cocok, jadi rekomendasi 5G muncul tanpa harus dikunci dulu",
         "Kartu Sinyal seluler menampilkan band aktif (mis. 5G n40 · 4G B3)",

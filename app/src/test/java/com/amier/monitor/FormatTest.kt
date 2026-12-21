@@ -102,6 +102,10 @@ class FormatTest {
         val r = SpeedResult(1700000000000, 23, 45.5, 12.25, "WiFi")
         assertEquals(r, SpeedResult.decode(r.encode()))
         assertEquals(null, SpeedResult.decode("rusak"))
+        // Format baru dengan band, dan data lama (tanpa band) tetap terbaca.
+        val b = SpeedResult(1700000000000, 23, 45.5, 12.25, "Seluler", "5G n40 · 4G B3")
+        assertEquals(b, SpeedResult.decode(b.encode()))
+        assertEquals("", SpeedResult.decode("1700000000000|23|45.5|12.25|WiFi")!!.band)
     }
 
     @Test fun riwayatSinyal() {
@@ -120,5 +124,30 @@ class FormatTest {
         assertEquals(4, cellLevelOf(-80))
         assertEquals(2, cellLevelOf(-100))
         assertEquals(0, cellLevelOf(-120))
+    }
+
+    @Test fun rataRataPerBand() {
+        val r = listOf(
+            SpeedResult(1, 30, 100.0, 20.0, "Seluler", "5G n40 · 4G B3"),
+            SpeedResult(2, 40, 80.0, 10.0, "Seluler", "5G n40 · 4G B3"),
+            SpeedResult(3, 50, 20.0, 5.0, "Seluler", "4G B3"),
+            SpeedResult(4, 10, 300.0, 50.0, "WiFi"),
+        )
+        val a = bandAverages(r)
+        assertEquals(listOf("5G n40 · 4G B3", "4G B3"), a.map { it.band })
+        assertEquals(BandAvg("5G n40 · 4G B3", 2, 90.0, 15.0, 35), a[0])
+    }
+
+    @Test fun pingJitterLoss() {
+        val s = pingStats(listOf(30L, 34L, null, 28L, 41L, 33L))
+        assertEquals(33L, s.avg)
+        // selisih berurutan dari yang berhasil: 4, 6, 13, 8 → rata 7
+        assertEquals(7L, s.jitter)
+        assertEquals(16, s.lossPct)
+        assertEquals(6, s.count)
+        assertEquals(PingStats(null, null, 0, 0), pingStats(emptyList()))
+        assertEquals(Grade.GOOD, pingGrade(33)); assertEquals(Grade.MID, pingGrade(80)); assertEquals(Grade.BAD, pingGrade(150))
+        assertEquals(Grade.GOOD, jitterGrade(7)); assertEquals(Grade.BAD, jitterGrade(45))
+        assertEquals(Grade.GOOD, lossGrade(0)); assertEquals(Grade.MID, lossGrade(2)); assertEquals(Grade.BAD, lossGrade(16))
     }
 }

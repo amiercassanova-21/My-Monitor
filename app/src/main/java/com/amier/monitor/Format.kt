@@ -135,23 +135,35 @@ fun formatMbps(v: Double): String = when {
 } + " Mbps"
 
 /** Hasil satu kali tes kecepatan. [net] "Seluler"/"WiFi". */
-data class SpeedResult(val time: Long, val pingMs: Long, val down: Double, val up: Double, val net: String) {
-    fun encode() = "$time|$pingMs|$down|$up|$net"
+/** Hasil tes kecepatan. band = band aktif saat tes, mis. "5G n40 · 4G B3" (kosong bila tidak terbaca / data lama). */
+data class SpeedResult(val time: Long, val pingMs: Long, val down: Double, val up: Double, val net: String, val band: String = "") {
+    fun encode() = "$time|$pingMs|$down|$up|$net|$band"
 
     companion object {
         fun decode(s: String): SpeedResult? {
             val p = s.split("|")
-            if (p.size != 5) return null
+            if (p.size != 5 && p.size != 6) return null
             return SpeedResult(
                 p[0].toLongOrNull() ?: return null,
                 p[1].toLongOrNull() ?: return null,
                 p[2].toDoubleOrNull() ?: return null,
                 p[3].toDoubleOrNull() ?: return null,
                 p[4],
+                p.getOrElse(5) { "" },
             )
         }
     }
 }
+
+/** Rata-rata hasil tes per kombinasi band. */
+data class BandAvg(val band: String, val count: Int, val down: Double, val up: Double, val ping: Long)
+
+/** Kelompokkan hasil tes seluler per band, urut unduh tercepat. Hasil tanpa info band diabaikan. */
+fun bandAverages(results: List<SpeedResult>): List<BandAvg> =
+    results.filter { it.band.isNotBlank() }
+        .groupBy { it.band }
+        .map { (band, l) -> BandAvg(band, l.size, l.map { it.down }.average(), l.map { it.up }.average(), l.map { it.pingMs }.average().toLong()) }
+        .sortedByDescending { it.down }
 
 /** Rata-rata kekuatan sinyal seluler dalam satu jam. [hour] contoh "2026-12-19T10". */
 data class SignalHour(val hour: String, val avgDbm: Int, val samples: Int) {
@@ -244,3 +256,35 @@ const val SIGNAL_HELP_HOW =
 const val SIGNAL_HELP_PRIORITY =
     "RSRP menentukan sinyal tetap tersambung. SNR/SINR menentukan kencang tidaknya internet. " +
         "RSRP kuat tapi SNR rendah biasanya berarti menara ramai atau banyak gangguan."
+
+
+// ───────────────────────────── Ping, jitter, packet loss ─────────────────────────────
+
+/** Ringkasan ping dari beberapa percobaan terakhir (null = gagal / paket hilang). */
+data class PingStats(val avg: Long?, val jitter: Long?, val lossPct: Int, val count: Int)
+
+fun pingStats(samples: List<Long?>): PingStats {
+    val ok = samples.filterNotNull()
+    val avg = if (ok.isEmpty()) null else ok.average().toLong()
+    val jitter = if (ok.size < 2) null else ok.zipWithNext { a, b -> kotlin.math.abs(a - b) }.average().toLong()
+    val loss = if (samples.isEmpty()) 0 else (samples.count { it == null } * 100 / samples.size)
+    return PingStats(avg, jitter, loss, samples.size)
+}
+
+/** Penilaian untuk angka yang makin kecil makin baik (ping, jitter, loss). */
+fun gradeLow(v: Long, good: Long, mid: Long): Grade = when {
+    v <= good -> Grade.GOOD
+    v <= mid -> Grade.MID
+    else -> Grade.BAD
+}
+
+fun pingGrade(ms: Long) = gradeLow(ms, 50, 100)
+fun jitterGrade(ms: Long) = gradeLow(ms, 10, 30)
+fun lossGrade(pct: Int) = gradeLow(pct.toLong(), 0, 2)
+
+const val PING_HELP =
+    "Ping: waktu bolak-balik data ke server (ms). Bagus: 50 ms ke bawah · Sedang: 51–100 · Lemah: di atas 100.\n\n" +
+        "Jitter: seberapa naik-turun ping dari satu percobaan ke berikutnya. Bagus: 10 ms ke bawah · Sedang: 11–30 · Lemah: di atas 30. " +
+        "Jitter tinggi membuat game patah-patah dan suara telepon putus-putus.\n\n" +
+        "Packet loss: persen percobaan yang gagal tersambung. Bagus: 0% · Sedang: 1–2% · Lemah: di atas 2%.\n\n" +
+        "Diukur dengan sambungan TCP ke host ping setiap 2 detik selama tab Jaringan terbuka (30 percobaan terakhir)."

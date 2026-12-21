@@ -479,6 +479,7 @@ data class SettingsState(
     val speedGraphOn: Boolean,
     val signalLogOn: Boolean,
     val bandOn: Boolean = true,
+    val simsOn: Boolean = true,
     val batteryFree: Boolean,
 )
 
@@ -500,6 +501,7 @@ sealed interface SettingChange {
     data class SpeedGraph(val on: Boolean) : SettingChange
     data class SignalLog(val on: Boolean) : SettingChange
     data class BandLock(val on: Boolean) : SettingChange
+    data class Sims(val on: Boolean) : SettingChange
 }
 
 private fun themeLabel(mode: String) = when (mode) {
@@ -576,6 +578,7 @@ fun SettingsScreen(
                 SwitchRow("Lock band", "Band aktif, kualitas tiap band, dan petunjuk kunci band (tab Jaringan)", state.bandOn) {
                     onChange(SettingChange.BandLock(it))
                 }
+                SwitchRow("Sinyal SIM lain", "Kartu sinyal SIM kedua di tab Jaringan", state.simsOn) { onChange(SettingChange.Sims(it)) }
                 NavRow("Kunci jaringan", "Info radio & menu jaringan seluler (pilih 4G/5G)", onOpenCellular)
             }
             Group("Lainnya") {

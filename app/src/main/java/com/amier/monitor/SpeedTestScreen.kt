@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -104,6 +105,43 @@ fun SpeedTestScreen(
                     }
                 }
             }
+            val perBand = bandAverages(history)
+            if (perBand.isNotEmpty()) {
+                AppCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(20.dp)) {
+                        Text("Perbandingan per band", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Rata-rata hasil tes di data seluler, dikelompokkan menurut band yang aktif saat tes. Coba tes setelah lock band yang berbeda untuk membandingkan.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                        val best = perBand.first().down
+                        perBand.forEachIndexed { i, b ->
+                            if (i > 0) HorizontalDivider()
+                            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(b.band, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        "${b.count}× tes · ping ${b.ping} ms" + if (i == 0 && perBand.size > 1) " · tercepat" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { if (best > 0) (b.down / best).toFloat().coerceIn(0.03f, 1f) else 0f },
+                                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("↓ ${formatMbps(b.down)}", style = MaterialTheme.typography.bodyMedium.merge(Tnum), fontWeight = FontWeight.Medium)
+                                    Text("↑ ${formatMbps(b.up)}", style = MaterialTheme.typography.bodySmall.merge(Tnum), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (history.isNotEmpty()) {
                 AppCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp)) {
@@ -114,7 +152,11 @@ fun SpeedTestScreen(
                             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(Instant.ofEpochMilli(r.time).atZone(ZoneId.systemDefault()).format(fmt), style = MaterialTheme.typography.bodyMedium)
-                                    Text("${r.net} · ping ${r.pingMs} ms", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        listOfNotNull(r.net, r.band.ifBlank { null }, "ping ${r.pingMs} ms").joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text("↓ ${formatMbps(r.down)}", style = MaterialTheme.typography.bodyMedium.merge(Tnum), fontWeight = FontWeight.Medium)

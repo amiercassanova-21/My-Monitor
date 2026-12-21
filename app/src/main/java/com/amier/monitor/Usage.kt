@@ -265,6 +265,15 @@ class Prefs(ctx: Context) {
     var lockedAt: Long
         get() = sp.getLong("locked_at", 0L)
         set(v) = sp.edit().putLong("locked_at", v).apply()
+
+    /** Band aktif terakhir untuk widget, mis. "5G n40 · 4G B3". */
+    var lastBands: String
+        get() = sp.getString("last_bands", "") ?: ""
+        set(v) = sp.edit().putString("last_bands", v).apply()
+    var lastBandsAt: Long
+        get() = sp.getLong("last_bands_at", 0L)
+        set(v) = sp.edit().putLong("last_bands_at", v).apply()
+    var simsOn: Boolean get() = bool("sims_on", true); set(v) = setBool("sims_on", v)
     var signalLog: List<SignalHour>
         get() = (sp.getString("signal_log", "") ?: "").split(";").mapNotNull(SignalHour::decode)
         set(v) = sp.edit().putString("signal_log", v.joinToString(";") { it.encode() }).apply()

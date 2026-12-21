@@ -81,6 +81,9 @@ class MainActivity : ComponentActivity() {
     private var speedHistory by mutableStateOf<List<Speed>>(emptyList())
     private var signalLog by mutableStateOf<List<SignalHour>>(emptyList())
     private lateinit var bandReader: BandReader
+    private lateinit var simReader: SimReader
+    private var pingSamples by mutableStateOf<List<Long?>>(emptyList())
+    private var sims by mutableStateOf<SimView?>(null)
     private var bandTracker = BandTracker()
     private var bandView by mutableStateOf(BandView(permission = true, sim = null, stats = emptyList()))
     private val icons = HashMap<String, ImageBitmap?>()
@@ -103,6 +106,7 @@ class MainActivity : ComponentActivity() {
         speedGraphOn = prefs.speedGraphOn,
         signalLogOn = prefs.signalLogOn,
         bandOn = prefs.bandOn,
+        simsOn = prefs.simsOn,
         batteryFree = batteryFree,
     )
 
@@ -112,6 +116,7 @@ class MainActivity : ComponentActivity() {
         reader = UsageReader(this)
         net = NetReader(this)
         bandReader = BandReader(this)
+        simReader = SimReader(this)
         settings = readSettings()
         testHistory = prefs.speedTests
         applySystemBars(prefs.themeMode)
@@ -131,12 +136,21 @@ class MainActivity : ComponentActivity() {
                     // Band aktif juga dibaca di tab Jaringan (keterangan kecil di kartu Sinyal seluler).
                     val bandsVisible = pages.lastOrNull() == Page.BANDS || (pages.isEmpty() && tab == Tab.NETWORK && prefs.bandOn)
                     if (tick % 2 == 0 && bandsVisible) readBands()
+                    if (tick % 2 == 0 && pages.isEmpty() && tab == Tab.NETWORK) {
+                        readSims()
+                        // Ping tiap 2 detik selama tab Jaringan terbuka → jitter & packet loss dari 30 percobaan terakhir.
+                        if (prefs.pingOn) launch {
+                            val p = tcpPing(prefs.pingHost)
+                            ping = p
+                            pingSamples = (pingSamples + p).takeLast(30)
+                        }
+                    }
                     if (tick % 60 == 0) signalLog = prefs.signalLog
                     if (tick % 5 == 0) {
                         hasAccess = reader.hasAccess()
                         batteryFree = power.isIgnoringBatteryOptimizations(packageName)
                         if (hasAccess) snap = withContext(Dispatchers.IO) { reader.read(prefs.cycleDay) }
-                        if (prefs.pingOn && tab == Tab.NETWORK) launch { ping = tcpPing(prefs.pingHost) }
+                        // (Ping tab Jaringan kini tiap 2 detik di atas.)
                     }
                     if (tick % 30 == 0 && hasAccess) {
                         val today = LocalDate.now()
@@ -214,6 +228,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun TabContent(s: SettingsState) {
         val noInsets = WindowInsets(0.dp)
+        val simLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { readSims() }
         when (tab) {
             Tab.HOME -> HomeScreen(
                 speed = speed,
@@ -247,6 +262,9 @@ class MainActivity : ComponentActivity() {
                 onOpenCellular = { pages.add(Page.CELLULAR) },
                 onOpenBand = if (s.bandOn) ({ openBands() }) else null,
                 activeBands = if (s.bandOn) activeBandsLabel(bandView) else null,
+                pingStats = if (s.pingOn) pingStats(pingSamples) else null,
+                sims = if (s.simsOn) sims else null,
+                onAllowSims = { simLauncher.launch(Manifest.permission.READ_PHONE_STATE) },
                 speedHistory = if (s.speedGraphOn) speedHistory else null,
                 signalLog = if (s.signalLogOn) signalLog else null,
                 insets = noInsets,
@@ -345,8 +363,8 @@ class MainActivity : ComponentActivity() {
             is SettingChange.CycleDay -> prefs.cycleDay = c.day
             is SettingChange.Quota -> prefs.quotaGb = c.gb
             is SettingChange.QuotaAlert -> prefs.quotaAlertOn = c.on
-            is SettingChange.Ping -> { prefs.pingOn = c.on; if (!c.on) ping = null }
-            is SettingChange.PingHost -> { prefs.pingHost = c.host; ping = null }
+            is SettingChange.Ping -> { prefs.pingOn = c.on; if (!c.on) ping = null; pingSamples = emptyList() }
+            is SettingChange.PingHost -> { prefs.pingHost = c.host; ping = null; pingSamples = emptyList() }
             is SettingChange.BgAlert -> prefs.bgAlertOn = c.on
             is SettingChange.BgAlertMb -> prefs.bgAlertMb = c.mb
             is SettingChange.Weekly -> prefs.weeklyOn = c.on
@@ -357,6 +375,7 @@ class MainActivity : ComponentActivity() {
             is SettingChange.SpeedGraph -> prefs.speedGraphOn = c.on
             is SettingChange.SignalLog -> { prefs.signalLogOn = c.on; signalLog = prefs.signalLog }
             is SettingChange.BandLock -> prefs.bandOn = c.on
+            is SettingChange.Sims -> { prefs.simsOn = c.on; if (!c.on) sims = null }
         }
         settings = readSettings()
     }
@@ -387,6 +406,20 @@ class MainActivity : ComponentActivity() {
         return v.copy(locked = decodeBands(prefs.lockedBands), lockedAt = at)
     }
 
+    /** Sinyal SIM selain SIM data (kartu "SIM lain"). */
+    private fun readSims() {
+        if (!prefs.simsOn) return
+        if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            sims = SimView.NeedPermission
+            return
+        }
+        sims = try {
+            SimView.Ready(simReader.read().filter { !it.isData })
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun readBands() {
         val granted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -400,6 +433,13 @@ class MainActivity : ComponentActivity() {
             val cells = withNsa(r, locked)
             bandTracker.add(cells)
             val guess = nsaGuess(r, locked)
+            activeBandsLabel(BandView(true, null, bandTracker.stats()))?.let { label ->
+                if (label != prefs.lastBands || System.currentTimeMillis() - prefs.lastBandsAt > 60_000) {
+                    prefs.lastBands = label
+                    prefs.lastBandsAt = System.currentTimeMillis()
+                    BandWidget.update(this)
+                }
+            }
             bandView = withLocked(
                 BandView(
                     permission = true,
@@ -465,13 +505,20 @@ class MainActivity : ComponentActivity() {
         testJob = lifecycleScope.launch {
             try {
                 testState = TestState.Running("Ping", null, null, null, 0.0)
+                // Band aktif saat tes (hanya di seluler & bila izin lokasi ada), untuk perbandingan per band.
+                val testBand = if (prefs.bandOn && net.activeLabel() == "Seluler") {
+                    readBands()
+                    activeBandsLabel(bandView).orEmpty()
+                } else {
+                    ""
+                }
                 // Ping gagal (mis. port diblokir) tidak menggagalkan tes; ditulis 0.
                 val p = SpeedTest.ping() ?: 0L
                 testState = TestState.Running("Unduh", p, null, null, 0.0)
                 val d = SpeedTest.download { v -> testState = TestState.Running("Unduh", p, null, null, v) }
                 testState = TestState.Running("Unggah", p, d, null, 0.0)
                 val u = SpeedTest.upload { v -> testState = TestState.Running("Unggah", p, d, null, v) }
-                val r = SpeedResult(System.currentTimeMillis(), p, d, u, net.activeLabel())
+                val r = SpeedResult(System.currentTimeMillis(), p, d, u, net.activeLabel(), testBand)
                 prefs.speedTests = listOf(r) + prefs.speedTests
                 testHistory = prefs.speedTests
                 testState = TestState.Done(r)

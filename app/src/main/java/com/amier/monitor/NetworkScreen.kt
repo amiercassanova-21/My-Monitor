@@ -51,6 +51,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.LocalDateTime
 
+/** Kartu SIM lain: belum ada izin, atau daftar SIM selain SIM data. */
+sealed interface SimView {
+    data object NeedPermission : SimView
+    data class Ready(val others: List<SimInfo>) : SimView
+}
+
 /** Status IP publik di tab Jaringan. */
 sealed interface IpState {
     data object Loading : IpState
@@ -70,6 +76,9 @@ fun NetworkScreen(
     onOpenCellular: () -> Unit,
     onOpenBand: (() -> Unit)? = null,
     activeBands: String? = null,
+    pingStats: PingStats? = null,
+    sims: SimView? = null,
+    onAllowSims: (() -> Unit)? = null,
     speedHistory: List<Speed>? = null,
     signalLog: List<SignalHour>? = null,
     now: LocalDateTime = LocalDateTime.now(),
@@ -92,6 +101,19 @@ fun NetworkScreen(
                 detail = info?.cellDetail.orEmpty(),
                 bands = activeBands,
             )
+            when (sims) {
+                null -> {}
+                SimView.NeedPermission -> SimPermissionCard(onAllow = { onAllowSims?.invoke() })
+                is SimView.Ready -> sims.others.forEach { sim ->
+                    SignalCard(
+                        title = "SIM ${sim.slot}",
+                        subtitle = listOfNotNull(sim.operator, sim.type, "tidak dipakai data").joinToString(" · "),
+                        dbm = sim.dbm,
+                        level = sim.level,
+                        detail = emptyList(),
+                    )
+                }
+            }
             if (info?.wifiDbm != null) {
                 SignalCard("WiFi", "Terhubung", info.wifiDbm, wifiLevel(info.wifiDbm), emptyList(), wifi = true)
             }
@@ -102,7 +124,41 @@ fun NetworkScreen(
                     Text("Koneksi", style = MaterialTheme.typography.titleMedium)
                     KeyValue("Jaringan aktif", info?.active ?: "—")
                     KeyValue("VPN", if (info?.vpn == true) "Aktif" else "Tidak aktif")
-                    if (pingOn) KeyValue("Ping ke $pingHost", ping?.let { "$it ms" } ?: "—")
+                    if (pingOn) {
+                        var pingHelp by remember { mutableStateOf(false) }
+                        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Kualitas koneksi", style = MaterialTheme.typography.titleSmall)
+                            Icon(
+                                Icons.Outlined.Info,
+                                contentDescription = "Arti ping, jitter, dan packet loss",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(start = 6.dp).size(18.dp).clickable { pingHelp = true },
+                            )
+                        }
+                        val st = pingStats
+                        LowRow("Ping ke $pingHost", "Waktu bolak-balik data", (st?.avg ?: ping)?.let { "$it ms" }, (st?.avg ?: ping)?.let(::pingGrade))
+                        LowRow("Jitter", "Naik-turunnya ping", st?.jitter?.let { "$it ms" }, st?.jitter?.let(::jitterGrade))
+                        LowRow(
+                            "Packet loss",
+                            "Percobaan yang gagal tersambung",
+                            st?.takeIf { it.count > 0 }?.let { "${it.lossPct}%" },
+                            st?.takeIf { it.count > 0 }?.let { lossGrade(it.lossPct) },
+                        )
+                        Text(
+                            "Dari ${st?.count ?: 0} percobaan terakhir (tiap 2 detik).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                        if (pingHelp) {
+                            AlertDialog(
+                                onDismissRequest = { pingHelp = false },
+                                confirmButton = { TextButton(onClick = { pingHelp = false }) { Text("Mengerti") } },
+                                title = { Text("Arti ping, jitter & packet loss") },
+                                text = { Text(PING_HELP, style = MaterialTheme.typography.bodyMedium) },
+                            )
+                        }
+                    }
                     if (ip != null) {
                         HorizontalDivider(Modifier.padding(vertical = 12.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -233,6 +289,40 @@ private fun MetricRow(key: String, value: String) {
             if (grade != null) {
                 Text(grade.label, style = MaterialTheme.typography.labelSmall, color = gradeColor(grade), fontWeight = FontWeight.Medium)
             }
+        }
+    }
+}
+
+/** Baris angka "makin kecil makin baik" (ping, jitter, loss) dengan penilaian berwarna. */
+@Composable
+private fun LowRow(key: String, short: String, value: String?, grade: Grade?) {
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(key, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(short, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(value ?: "—", style = MaterialTheme.typography.bodyMedium.merge(Tnum), fontWeight = FontWeight.Medium)
+            if (grade != null) {
+                Text(grade.label, style = MaterialTheme.typography.labelSmall, color = gradeColor(grade), fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimPermissionCard(onAllow: () -> Unit) {
+    AppCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp)) {
+            Text("Sinyal SIM lain", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Untuk menampilkan sinyal SIM kedua, Amier Monitor perlu izin membaca info SIM (operator & sinyal). Android menampilkannya sebagai izin "Telepon"; Amier Monitor tidak menelepon dan tidak membaca nomor.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp, bottom = 12.dp),
+            )
+            androidx.compose.material3.Button(onClick = onAllow) { Text("Izinkan") }
         }
     }
 }
