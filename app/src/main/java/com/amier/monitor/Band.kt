@@ -23,7 +23,10 @@ enum class Rat(val label: String, val title: String) {
 /** Satu band seluler, mis. 4G B3 atau 5G n40. */
 data class BandId(val rat: Rat, val num: Int) {
     /** Nama umum: "B3" untuk 4G, "n40" untuk 5G. */
-    val name: String get() = if (rat == Rat.G5) "n$num" else "B$num"
+    val name: String get() = if (rat == Rat.G5) (if (num == 0) "n?" else "n$num") else "B$num"
+
+    /** num 0 = band 5G aktif yang nomornya tidak dilaporkan HP (5G NSA). */
+    val unknown: Boolean get() = num == 0
 
     /** Nama yang sama persis dengan layar BandMode MediaTek: FDD3 / TDD40 / N40. */
     val emLabel: String get() = when (rat) {
@@ -58,6 +61,11 @@ private val EARFCN_DL = listOf(
 )
 
 fun lteBandOfEarfcn(earfcn: Int): Int? = EARFCN_DL.firstOrNull { earfcn in it.second }?.first
+
+/** Band yang ada di menu BandMode (sesuai band yang didukung HP, Xiaomi 14T Pro / MediaTek). */
+val SUPPORTED_BANDS: List<BandId> =
+    listOf(1, 2, 3, 4, 5, 7, 8, 12, 13, 17, 18, 19, 20, 25, 26, 28, 32, 38, 39, 40, 41, 42, 48, 66).map { BandId(Rat.G4, it) } +
+        listOf(1, 2, 3, 5, 7, 8, 12, 20, 25, 26, 28, 38, 40, 41, 48, 66, 75, 77, 78).map { BandId(Rat.G5, it) }
 
 /** Kualitas band untuk bar warna: hijau / kuning / merah. */
 enum class BandLevel(val label: String) { GOOD("Stabil"), MID("Lumayan"), BAD("Kacau") }
@@ -152,11 +160,13 @@ class BandTracker(private val keep: Int = 30) {
 
 /**
  * Rekomendasi "Pilih yang terbaik": band 4G terbaik SELALU ikut (jangkar untuk 5G NSA, walau nilainya merah),
- * ditambah band 5G terbaik bila nilainya minimal "Lumayan".
+ * ditambah band 5G yang TERBUKTI dipakai HP (Aktif) bila nilainya minimal "Lumayan".
+ * Menara 5G sekitar yang tidak melayani HP tidak direkomendasikan (di 5G NSA bisa membuat 5G hilang).
  */
 fun bestPerRat(stats: List<BandStat>): Set<BandId> {
     val lte = stats.filter { it.band.rat == Rat.G4 }.maxByOrNull { it.score }?.band
-    val nr = stats.filter { it.band.rat == Rat.G5 }.maxByOrNull { it.score }?.takeIf { it.score >= 40 }?.band
+    val nr = stats.filter { it.band.rat == Rat.G5 && it.active && !it.band.unknown }
+        .maxByOrNull { it.score }?.takeIf { it.score >= 40 }?.band
     return setOfNotNull(lte, nr)
 }
 
@@ -189,7 +199,7 @@ sealed interface LockCheck {
 fun lockCheck(locked: Set<BandId>, stats: List<BandStat>): LockCheck {
     if (locked.isEmpty()) return LockCheck.Unknown
     val rats = locked.map { it.rat }.toSet()
-    val active = stats.filter { it.active && it.band.rat in rats }.map { it.band }
+    val active = stats.filter { it.active && !it.band.unknown && it.band.rat in rats }.map { it.band }
     if (active.isEmpty()) return LockCheck.Unknown
     return if (active.all { it in locked }) LockCheck.Ok(active) else LockCheck.NotApplied(active.filter { it !in locked })
 }
@@ -200,14 +210,29 @@ fun bandModeSteps(selected: Collection<BandId>): List<String> {
     val nr = selected.filter { it.rat == Rat.G5 }.sortedBy { it.num }
     return listOfNotNull(
         lte.takeIf { it.isNotEmpty() }?.let { "LTE Mode (4G): " + it.joinToString(", ") { b -> b.emLabel } },
-        nr.takeIf { it.isNotEmpty() }?.let { "NR Mode (5G): " + it.joinToString(", ") { b -> b.emLabel } },
+        if (nr.isNotEmpty()) "NR Mode (5G): " + nr.joinToString(", ") { b -> b.emLabel }
+        else if (lte.isNotEmpty()) "NR Mode (5G): biarkan semua tercentang" else null,
     )
 }
 
 // ───────────────────────────── Pembaca sel dari HP ─────────────────────────────
 
-/** Hasil satu pembacaan. nrNoBand = 5G aktif tapi nomor bandnya tidak dilaporkan HP. */
-data class BandRead(val cells: List<CellObs>, val nrNoBand: Boolean)
+/**
+ * Hasil satu pembacaan. nrUnreported = sinyal 5G aktif yang nomor bandnya tidak dilaporkan HP (5G NSA), null bila tidak ada.
+ * nrPresent = ada sinyal 5G aktif sama sekali.
+ */
+data class BandRead(val cells: List<CellObs>, val nrUnreported: BandSample?, val nrPresent: Boolean)
+
+/**
+ * Tambahkan sinyal 5G NSA (band tidak dilaporkan) sebagai sel aktif. Bila band 5G yang dikunci hanya satu,
+ * HP pasti memakai band itu; selain itu dicatat sebagai band 5G tak dikenal (n?).
+ */
+fun withNsa(read: BandRead, locked: Set<BandId>): List<CellObs> {
+    val s = read.nrUnreported ?: return read.cells
+    val lockedNr = locked.filter { it.rat == Rat.G5 }
+    val band = lockedNr.singleOrNull() ?: BandId(Rat.G5, 0)
+    return read.cells + CellObs(band, true, s)
+}
 
 class BandReader(private val ctx: Context) {
     private val tm = ctx.getSystemService(TelephonyManager::class.java)
@@ -236,7 +261,7 @@ class BandReader(private val ctx: Context) {
             }
         }
         val out = ArrayList<CellObs>()
-        var nrNoBand = false
+        var nrUnreported: BandSample? = null
         for (c in infos) {
             when (c) {
                 is CellInfoLte -> {
@@ -258,26 +283,30 @@ class BandReader(private val ctx: Context) {
                     val id = c.cellIdentity as? CellIdentityNr
                     val band = if (Build.VERSION.SDK_INT >= 30) id?.bands?.firstOrNull() else null
                     if (band == null) {
-                        if (c.isRegistered) nrNoBand = true
+                        if (c.isRegistered) nrUnreported = nrSample(s)
                         continue
                     }
                     out += CellObs(
                         BandId(Rat.G5, band),
                         c.isRegistered,
-                        BandSample(s.ssRsrp, s.ssSinr.takeIf { ok(it) && it in -23..40 }, s.ssRsrq.takeIf { ok(it) && it in -43..20 }),
+                        nrSample(s),
                     )
                 }
             }
         }
-        // 5G NSA: sel 5G sering tidak masuk daftar sel; tandai bila sinyal 5G ada tapi bandnya tidak dilaporkan.
-        if (out.none { it.band.rat == Rat.G5 && it.registered }) {
-            val nrSignal = try {
-                tm.signalStrength?.cellSignalStrengths?.any { it is CellSignalStrengthNr }
+        // 5G NSA: sel 5G aktif sering tidak masuk daftar sel; ambil sinyalnya dari kekuatan sinyal HP.
+        val nrActive = out.any { it.band.rat == Rat.G5 && it.registered }
+        if (!nrActive && nrUnreported == null) {
+            val nr = try {
+                tm.signalStrength?.cellSignalStrengths?.filterIsInstance<CellSignalStrengthNr>()?.firstOrNull { ok(it.ssRsrp) }
             } catch (_: Exception) {
                 null
             }
-            if (nrSignal == true) nrNoBand = true
+            if (nr != null) nrUnreported = nrSample(nr)
         }
-        return BandRead(out, nrNoBand)
+        return BandRead(out, nrUnreported, nrActive || nrUnreported != null)
     }
+
+    private fun nrSample(s: CellSignalStrengthNr) =
+        BandSample(s.ssRsrp, s.ssSinr.takeIf { ok(it) && it in -23..40 }, s.ssRsrq.takeIf { ok(it) && it in -43..20 })
 }

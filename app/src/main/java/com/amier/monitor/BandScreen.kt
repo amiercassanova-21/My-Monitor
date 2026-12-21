@@ -20,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,9 +39,14 @@ data class BandView(
     val permission: Boolean,
     val sim: String?,
     val stats: List<BandStat>,
-    val nrNoBand: Boolean,
     val locked: Set<BandId> = emptySet(),
     val lockedAt: String? = null,
+    /** Band 5G aktif yang nomornya disimpulkan dari band dikunci (HP tidak melaporkannya). */
+    val inferred: BandId? = null,
+    /** Ada sinyal 5G aktif; null = belum dibaca. */
+    val nrPresent: Boolean? = null,
+    /** Jumlah putaran pembacaan sejak layar dibuka. */
+    val rounds: Int = 0,
 )
 
 private val Green = Color(0xFF22A559)
@@ -59,12 +65,14 @@ fun BandScreen(
     view: BandView,
     onRequestPermission: () -> Unit,
     onOpenBandMode: (List<BandId>) -> Unit,
+    onSaveLock: (List<BandId>) -> Unit,
     onClearLock: () -> Unit,
     onBack: () -> Unit,
 ) {
     // Pilihan dimulai dari band yang terakhir dikunci.
     val selected = remember { mutableStateListOf<BandId>().apply { addAll(view.locked) } }
     val best = bestPerRat(view.stats)
+    val showAll = remember { mutableStateListOf<Rat>() }
     Scaffold(topBar = { BackBar("Lock band", onBack) }) { pad ->
         Column(
             Modifier
@@ -101,7 +109,11 @@ fun BandScreen(
                     }
                 }
                 Rat.entries.reversed().forEach { rat ->
-                    val list = view.stats.filter { it.band.rat == rat }
+                    val list = view.stats.filter { it.band.rat == rat && !it.band.unknown }
+                    val seen = list.map { it.band }.toSet()
+                    val others = SUPPORTED_BANDS.filter { it.rat == rat && it !in seen }
+                    // Band tidak terdeteksi: yang dicentang/dikunci selalu tampil, sisanya di "Tampilkan semua band".
+                    val shownOthers = if (rat in showAll) others else others.filter { it in selected || it in view.locked }
                     Text(
                         rat.title,
                         style = MaterialTheme.typography.titleSmall,
@@ -109,33 +121,54 @@ fun BandScreen(
                         modifier = Modifier.padding(start = 4.dp, top = 4.dp),
                     )
                     AppCard(Modifier.fillMaxWidth()) {
-                        if (list.isEmpty()) {
-                            Text(
-                                "Tidak ada menara ${rat.label} terdeteksi di sekitar.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(16.dp),
-                            )
-                        } else {
-                            Column(Modifier.padding(vertical = 4.dp)) {
-                                list.forEachIndexed { i, st ->
-                                    if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                                    BandRow(st, st.band in selected, st.band in best) { on ->
-                                        if (on) selected += st.band else selected -= st.band
-                                    }
+                        Column(Modifier.padding(vertical = 4.dp)) {
+                            if (list.isEmpty()) {
+                                Text(
+                                    "Tidak ada menara ${rat.label} terdeteksi di sekitar.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(16.dp),
+                                )
+                            }
+                            list.forEachIndexed { i, st ->
+                                if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                BandRow(st.band, st, st.band in selected, st.band in best, st.band == view.inferred) { on ->
+                                    if (on) selected += st.band else selected -= st.band
+                                }
+                            }
+                            shownOthers.forEach { b ->
+                                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                BandRow(b, null, b in selected, false, false) { on ->
+                                    if (on) selected += b else selected -= b
+                                }
+                            }
+                            val hidden = others.size - shownOthers.size
+                            if (rat !in showAll && hidden > 0) {
+                                TextButton(onClick = { showAll += rat }, modifier = Modifier.padding(start = 8.dp)) {
+                                    Text("Tampilkan semua band ${rat.label} (+$hidden tidak terdeteksi)")
+                                }
+                            } else if (rat in showAll) {
+                                TextButton(onClick = { showAll -= rat }, modifier = Modifier.padding(start = 8.dp)) {
+                                    Text("Sembunyikan band yang tidak terdeteksi")
                                 }
                             }
                         }
                     }
                 }
                 Text(
-                    "Bar dihitung dari kekuatan sinyal, kualitas (SINR/RSRQ), dan naik-turunnya sinyal selama ±1 menit. Hanya band yang menaranya terdeteksi di sekitar yang bisa dinilai.",
+                    "Bar dihitung dari kekuatan sinyal, kualitas (SINR/RSRQ), dan naik-turunnya sinyal selama ±1 menit. Hanya band yang menaranya terdeteksi di sekitar yang bisa dinilai. Menara 5G sekitar belum tentu melayani HP kamu, jadi hanya 5G yang aktif yang direkomendasikan.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
-            StepsCard(view.sim, selected) { onOpenBandMode(selected.toList()) }
+            StepsCard(
+                sim = view.sim,
+                selected = selected,
+                canSave = view.permission,
+                onSave = { onSaveLock(selected.toList()) },
+                onOpenBandMode = { onOpenBandMode(selected.toList()) },
+            )
             TipsCard()
             Spacer(Modifier.height(8.dp))
         }
@@ -160,6 +193,8 @@ private fun LockedCard(view: BandView, onClear: () -> Unit) {
         )
     }
     val steps = bandModeSteps(view.locked)
+    // Band 5G dikunci tapi sinyal 5G hilang: band itu tidak dipakai operator di lokasi ini.
+    val nrLost = view.locked.any { it.rat == Rat.G5 } && view.nrPresent == false && view.rounds >= BandTracker.MIN_STABLE
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -188,6 +223,23 @@ private fun LockedCard(view: BandView, onClear: () -> Unit) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = color, fontWeight = FontWeight.SemiBold)
                 Text(note, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
             }
+            if (nrLost) {
+                Column(
+                    Modifier
+                        .padding(top = 8.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Yellow.copy(alpha = 0.12f))
+                        .padding(12.dp),
+                ) {
+                    Text("5G hilang setelah lock", style = MaterialTheme.typography.titleSmall, color = Yellow, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Band 5G yang dipilih tidak dipakai operator di sini. Buka BandMode, tekan Select All di NR Mode (atau coba band 5G lain), lalu SET.",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -195,6 +247,7 @@ private fun LockedCard(view: BandView, onClear: () -> Unit) {
 @Composable
 private fun ActiveCard(view: BandView) {
     val active = view.stats.filter { it.active }.sortedByDescending { it.band.rat }
+    val unknownNr = active.any { it.band.unknown }
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -203,7 +256,7 @@ private fun ActiveCard(view: BandView) {
                     Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 }
             }
-            if (active.isEmpty() && !view.nrNoBand) {
+            if (active.isEmpty()) {
                 Text(
                     "Membaca band…",
                     style = MaterialTheme.typography.bodyMedium,
@@ -215,12 +268,17 @@ private fun ActiveCard(view: BandView) {
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "${st.band.rat.label} · ${st.band.name}",
+                            if (st.band.unknown) "5G · band ?" else "${st.band.rat.label} · ${st.band.name}",
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            listOfNotNull(st.band.mhz, "${st.rsrp} dBm", st.sinr?.let { "SINR $it dB" }).joinToString(" · "),
+                            listOfNotNull(
+                                st.band.mhz,
+                                "${st.rsrp} dBm",
+                                st.sinr?.let { "SINR $it dB" },
+                                if (st.band == view.inferred) "dari band dikunci" else null,
+                            ).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall.merge(Tnum),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -228,9 +286,9 @@ private fun ActiveCard(view: BandView) {
                     QualityBar(st, Modifier.width(110.dp))
                 }
             }
-            if (view.nrNoBand) {
+            if (unknownNr) {
                 Text(
-                    "5G aktif, tapi HP tidak melaporkan nomor band 5G-nya (umum di 5G NSA).",
+                    "HP tidak melaporkan nomor band 5G-nya (umum di 5G NSA). Kunci 1 band 5G (mis. N40) lalu simpan sebagai band dikunci, maka nomornya tampil di sini.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 12.dp),
@@ -241,7 +299,7 @@ private fun ActiveCard(view: BandView) {
 }
 
 @Composable
-private fun BandRow(st: BandStat, checked: Boolean, best: Boolean, onCheck: (Boolean) -> Unit) {
+private fun BandRow(band: BandId, st: BandStat?, checked: Boolean, best: Boolean, inferred: Boolean, onCheck: (Boolean) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -252,18 +310,34 @@ private fun BandRow(st: BandStat, checked: Boolean, best: Boolean, onCheck: (Boo
         Checkbox(checked = checked, onCheckedChange = onCheck)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(st.band.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                if (st.active) Badge("Aktif", MaterialTheme.colorScheme.primary)
+                Text(band.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (st?.active == true) Badge("Aktif", MaterialTheme.colorScheme.primary)
                 if (best) Badge("Terbaik", Green)
             }
+            // Menara 5G yang terdeteksi tapi tidak melayani HP diberi tanda supaya tidak dikira band yang dipakai.
+            val note = when {
+                inferred -> "dari band dikunci"
+                st != null && band.rat == Rat.G5 && !st.active -> "menara sekitar"
+                else -> null
+            }
             Text(
-                listOfNotNull(st.band.rat.label, st.band.mhz, st.band.duplex, "${st.rsrp} dBm").joinToString(" · "),
+                listOfNotNull(band.rat.label, band.mhz, band.duplex, st?.let { "${it.rsrp} dBm" }, note).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall.merge(Tnum),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(Modifier.width(8.dp))
-        QualityBar(st, Modifier.width(110.dp))
+        if (st != null) {
+            QualityBar(st, Modifier.width(110.dp))
+        } else {
+            Text(
+                "tidak terdeteksi",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(110.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            )
+        }
     }
 }
 
@@ -312,7 +386,13 @@ private fun QualityBar(st: BandStat, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun StepsCard(sim: String?, selected: List<BandId>, onOpenBandMode: () -> Unit) {
+private fun StepsCard(
+    sim: String?,
+    selected: List<BandId>,
+    canSave: Boolean,
+    onSave: () -> Unit,
+    onOpenBandMode: () -> Unit,
+) {
     val steps = bandModeSteps(selected)
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
@@ -353,6 +433,19 @@ private fun StepsCard(sim: String?, selected: List<BandId>, onOpenBandMode: () -
                 )
             }
             Button(onClick = onOpenBandMode, modifier = Modifier.padding(top = 14.dp).fillMaxWidth()) { Text("Buka BandMode") }
+            if (canSave) {
+                OutlinedButton(
+                    onClick = onSave,
+                    enabled = selected.isNotEmpty(),
+                    modifier = Modifier.padding(top = 8.dp).fillMaxWidth(),
+                ) { Text("Simpan sebagai band dikunci") }
+                Text(
+                    "Sudah mengatur langsung di BandMode? Centang band yang sama di atas lalu tekan Simpan, agar Amier Monitor bisa menampilkan & mengecek band yang dikunci.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
             Text(
                 "Kalau menu menolak dibuka, aktifkan dulu Opsi pengembang (ketuk Versi OS 7 kali di Tentang ponsel).",
                 style = MaterialTheme.typography.bodySmall,

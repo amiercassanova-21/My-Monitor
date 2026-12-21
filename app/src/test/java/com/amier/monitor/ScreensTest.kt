@@ -206,7 +206,7 @@ class ScreensTest {
         }
         rule.setContent {
             AppTheme(true) {
-                BandScreen(BandView(true, "SIM 1", t.stats(), nrNoBand = false), {}, {}, {}, {})
+                BandScreen(BandView(true, "SIM 1", t.stats()), {}, {}, {}, {}, {})
             }
         }
         rule.onNodeWithText("Band aktif saat ini").assertIsDisplayed()
@@ -227,26 +227,61 @@ class ScreensTest {
                     CellObs(BandId(Rat.G4, 3), true, BandSample(-105, 0, -14)),
                     CellObs(BandId(Rat.G4, 1), false, BandSample(-114, -3, -17)),
                     CellObs(BandId(Rat.G5, 1), false, BandSample(-100, 12, -11)),
+                    // 5G NSA: band tidak dilaporkan, disimpulkan n40 dari band dikunci.
+                    CellObs(BandId(Rat.G5, 40), true, BandSample(-88, 21, -11)),
                 ),
             )
         }
-        val locked = setOf(BandId(Rat.G4, 3), BandId(Rat.G5, 1))
+        val locked = setOf(BandId(Rat.G4, 1), BandId(Rat.G4, 3), BandId(Rat.G5, 40))
         rule.setContent {
             AppTheme(true) {
-                BandScreen(BandView(true, "SIM 1", t.stats(), nrNoBand = true, locked = locked, lockedAt = "21 Des, 22.40"), {}, {}, {}, {})
+                BandScreen(
+                    BandView(true, "SIM 1", t.stats(), locked = locked, lockedAt = "21 Des, 22.40", inferred = BandId(Rat.G5, 40), nrPresent = true, rounds = 4),
+                    {}, {}, {}, {}, {},
+                )
             }
         }
         rule.onNodeWithText("Band dikunci").assertIsDisplayed()
         rule.onNodeWithText("Lock berhasil").assertIsDisplayed()
+        rule.onNodeWithText("5G · n40").assertExists()
         shot("13-lock-band-tersimpan")
-        // Hilangkan centang B3 → hanya 5G → peringatan jangkar muncul.
+        rule.onNodeWithText("Tampilkan semua band 4G", substring = true).performScrollTo().performClick()
+        rule.onNodeWithText("B66").assertExists()
+        shot("13b-lock-band-semua")
+        // Hilangkan centang B1 & B3 → hanya 5G → peringatan jangkar muncul.
         rule.onAllNodesWithText("B3")[0].performScrollTo().performClick()
+        rule.onAllNodesWithText("B1")[0].performScrollTo().performClick()
         rule.onNodeWithText("Tambahkan minimal 1 band 4G", substring = true).assertExists()
+    }
+
+    @Test fun lockBand5gTakTerbacaDanHilang() {
+        val t = BandTracker()
+        repeat(3) {
+            t.add(
+                listOf(
+                    CellObs(BandId(Rat.G4, 3), true, BandSample(-104, 9, -10)),
+                    CellObs(BandId(Rat.G5, 1), false, BandSample(-90, 14, -10)),
+                    CellObs(BandId(Rat.G5, 0), true, BandSample(-88, 21, -11)),
+                ),
+            )
+        }
+        rule.setContent {
+            AppTheme(true) {
+                BandScreen(
+                    BandView(true, "SIM 1", t.stats(), locked = setOf(BandId(Rat.G4, 3), BandId(Rat.G5, 1)), nrPresent = false, rounds = 5),
+                    {}, {}, {}, {}, {},
+                )
+            }
+        }
+        rule.onNodeWithText("5G · band ?").assertExists()
+        rule.onNodeWithText("5G hilang setelah lock").assertExists()
+        rule.onNodeWithText("menara sekitar", substring = true).assertExists()
+        shot("14-lock-band-5g-nsa")
     }
 
     @Test fun lockBandTanpaIzin() {
         rule.setContent {
-            AppTheme(false) { BandScreen(BandView(false, null, emptyList(), false), {}, {}, {}, {}) }
+            AppTheme(false) { BandScreen(BandView(false, null, emptyList()), {}, {}, {}, {}, {}) }
         }
         rule.onNodeWithText("Izinkan lokasi").assertIsDisplayed()
         shot("12-lock-band-izin")

@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
     private var signalLog by mutableStateOf<List<SignalHour>>(emptyList())
     private lateinit var bandReader: BandReader
     private var bandTracker = BandTracker()
-    private var bandView by mutableStateOf(BandView(permission = true, sim = null, stats = emptyList(), nrNoBand = false))
+    private var bandView by mutableStateOf(BandView(permission = true, sim = null, stats = emptyList()))
     private val icons = HashMap<String, ImageBitmap?>()
 
     private fun readSettings() = SettingsState(
@@ -294,6 +294,14 @@ class MainActivity : ComponentActivity() {
                         }
                         openBandMode()
                     },
+                    onSaveLock = { sel ->
+                        prefs.lockedBands = encodeBands(sel)
+                        prefs.lockedAt = System.currentTimeMillis()
+                        bandView = withLocked(bandView)
+                        // Sel 5G tersimpulkan bisa berubah; mulai ukur ulang.
+                        bandTracker = BandTracker()
+                        Toast.makeText(this, "Band dikunci disimpan", Toast.LENGTH_SHORT).show()
+                    },
                     onClearLock = {
                         prefs.lockedBands = ""
                         prefs.lockedAt = 0L
@@ -353,7 +361,7 @@ class MainActivity : ComponentActivity() {
     /** Buka layar Lock band dengan pengukuran baru (kestabilan dihitung dari awal). */
     private fun openBands() {
         bandTracker = BandTracker()
-        bandView = withLocked(bandView.copy(stats = emptyList(), nrNoBand = false))
+        bandView = withLocked(bandView.copy(stats = emptyList(), inferred = null, nrPresent = null, rounds = 0))
         pages.add(Page.BANDS)
         readBands()
     }
@@ -376,8 +384,20 @@ class MainActivity : ComponentActivity() {
         }
         try {
             val r = bandReader.read()
-            bandTracker.add(r.cells)
-            bandView = withLocked(BandView(permission = true, sim = bandReader.dataSim(), stats = bandTracker.stats(), nrNoBand = r.nrNoBand))
+            val locked = decodeBands(prefs.lockedBands)
+            val cells = withNsa(r, locked)
+            bandTracker.add(cells)
+            val inferred = if (r.nrUnreported != null) cells.last().band.takeIf { !it.unknown } else null
+            bandView = withLocked(
+                BandView(
+                    permission = true,
+                    sim = bandReader.dataSim(),
+                    stats = bandTracker.stats(),
+                    inferred = inferred,
+                    nrPresent = r.nrPresent,
+                    rounds = bandView.rounds + 1,
+                ),
+            )
         } catch (_: SecurityException) {
             bandView = bandView.copy(permission = false)
         } catch (_: Exception) {

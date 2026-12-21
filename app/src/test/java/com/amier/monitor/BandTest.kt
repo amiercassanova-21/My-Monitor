@@ -56,7 +56,8 @@ class BandTest {
         assertEquals(-85, b3.rsrp) // sel terkuat per band
         assertTrue(b3.active)
         assertEquals(3, b3.samples)
-        assertEquals(setOf(BandId(Rat.G4, 3), BandId(Rat.G5, 40)), bestPerRat(st))
+        // n40 hanya menara sekitar (tidak aktif) → tidak direkomendasikan.
+        assertEquals(setOf(BandId(Rat.G4, 3)), bestPerRat(st))
         // Band yang hilang lama dibuang.
         repeat(16) { t.add(listOf(CellObs(BandId(Rat.G4, 3), true, BandSample(-85, 15)))) }
         assertEquals(listOf(BandId(Rat.G4, 3)), t.stats().map { it.band })
@@ -73,7 +74,7 @@ class BandTest {
                 ),
             )
         }
-        assertEquals(setOf(BandId(Rat.G4, 3), BandId(Rat.G5, 1)), bestPerRat(t.stats()))
+        assertEquals(setOf(BandId(Rat.G4, 3)), bestPerRat(t.stats()))
         assertTrue(missingAnchor(listOf(BandId(Rat.G5, 1))))
         assertTrue(!missingAnchor(listOf(BandId(Rat.G5, 1), BandId(Rat.G4, 3))))
         assertTrue(!missingAnchor(listOf(BandId(Rat.G4, 3))))
@@ -100,9 +101,35 @@ class BandTest {
         assertEquals(LockCheck.Unknown, lockCheck(emptySet(), listOf(stat(BandId(Rat.G4, 3), true))))
     }
 
+    @Test fun nsaDisimpulkanDariBandDikunci() {
+        val cells = listOf(CellObs(BandId(Rat.G4, 3), true, BandSample(-104)))
+        val nsa = BandSample(-88, 21)
+        // Satu band 5G dikunci → band aktif pasti itu.
+        val one = withNsa(BandRead(cells, nsa, true), setOf(BandId(Rat.G4, 3), BandId(Rat.G5, 40)))
+        assertEquals(CellObs(BandId(Rat.G5, 40), true, nsa), one.last())
+        // Tidak/lebih dari satu band 5G dikunci → band tak dikenal (n?).
+        val unk = withNsa(BandRead(cells, nsa, true), setOf(BandId(Rat.G5, 40), BandId(Rat.G5, 1)))
+        assertTrue(unk.last().band.unknown)
+        assertEquals("n?", unk.last().band.name)
+        assertEquals(cells, withNsa(BandRead(cells, null, false), emptySet()))
+        // 5G aktif tersimpulkan direkomendasikan; band tak dikenal tidak.
+        val t = BandTracker()
+        repeat(3) { t.add(one) }
+        assertEquals(setOf(BandId(Rat.G4, 3), BandId(Rat.G5, 40)), bestPerRat(t.stats()))
+        val u = BandTracker()
+        repeat(3) { u.add(unk) }
+        assertEquals(setOf(BandId(Rat.G4, 3)), bestPerRat(u.stats()))
+        assertEquals(LockCheck.Ok(listOf(BandId(Rat.G4, 3))), lockCheck(setOf(BandId(Rat.G4, 3), BandId(Rat.G5, 1)), u.stats()))
+        assertTrue(SUPPORTED_BANDS.contains(BandId(Rat.G5, 40)) && SUPPORTED_BANDS.size == 43)
+    }
+
     @Test fun petunjukBandMode() {
         val steps = bandModeSteps(listOf(BandId(Rat.G5, 40), BandId(Rat.G4, 40), BandId(Rat.G4, 3)))
         assertEquals(listOf("LTE Mode (4G): FDD3, TDD40", "NR Mode (5G): N40"), steps)
         assertTrue(bandModeSteps(emptyList()).isEmpty())
+        assertEquals(
+            listOf("LTE Mode (4G): FDD3", "NR Mode (5G): biarkan semua tercentang"),
+            bandModeSteps(listOf(BandId(Rat.G4, 3))),
+        )
     }
 }

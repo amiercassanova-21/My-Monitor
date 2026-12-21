@@ -51,6 +51,12 @@ object UpdateChecker {
 
 /** Catatan perubahan per versi (terbaru di atas). */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "1.4.2" to listOf(
+        "Lock band: semua band yang didukung HP bisa dipilih (termasuk yang tidak terdeteksi)",
+        "Tombol \"Simpan sebagai band dikunci\" untuk lock yang diatur langsung di BandMode",
+        "Band 5G aktif tampil dengan bar kualitas; nomornya diketahui dari band 5G yang dikunci",
+        "Rekomendasi 5G hanya dari band yang benar-benar dipakai HP + peringatan \"5G hilang setelah lock\"",
+    ),
     "1.4.1" to listOf(
         "Lock band: \"Pilih yang terbaik\" selalu menyertakan 1 band 4G sebagai jangkar",
         "Peringatan bila hanya band 5G yang dicentang",
