@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -173,7 +174,8 @@ class ScreensTest {
                 NetworkScreen(
                     info = info, ping = 32, pingOn = true, pingHost = "1.1.1.1",
                     ip = IpState.Ready(PublicIp("203.0.113.7", "PT XL Axiata", "Jakarta, Indonesia")),
-                    onRefreshIp = {}, onOpenCellular = {},
+                    onRefreshIp = {}, onOpenCellular = {}, onOpenBand = {},
+                    activeBands = "5G n40 · 4G B3",
                     speedHistory = (0 until 60).map { Speed(((kotlin.math.sin(it / 6.0) + 1.3) * 900_000).toLong(), ((kotlin.math.cos(it / 5.0) + 1.2) * 150_000).toLong()) },
                     signalLog = (0 until 20).map { h ->
                         SignalHour(hourKey(java.time.LocalDateTime.of(2026, 12, 19, 10, 0).minusHours((19 - h).toLong())), -118 + (h * 37 % 45), 60)
@@ -187,7 +189,12 @@ class ScreensTest {
         rule.onNodeWithText("32 ms").assertExists()
         rule.onNodeWithText("Kecepatan 60 detik terakhir").assertIsDisplayed()
         rule.onNodeWithText("Riwayat sinyal 24 jam").assertExists()
+        rule.onNodeWithText("Band aktif: 5G n40 · 4G B3").assertIsDisplayed()
+        rule.onNodeWithText("Kekuatan sinyal dari menara").assertExists()
         shot("8-jaringan")
+        rule.onAllNodesWithContentDescription("Arti angka sinyal")[0].performClick()
+        rule.onNodeWithText("Kenapa angkanya minus?").assertExists()
+        shot("8b-arti-sinyal")
     }
 
     @Test fun lockBand() {

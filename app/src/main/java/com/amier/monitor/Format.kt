@@ -189,3 +189,58 @@ fun cellLevelOf(dbm: Int): Int = when {
     dbm >= -115 -> 1
     else -> 0
 }
+
+// ───────────────────────────── Arti angka sinyal ─────────────────────────────
+
+enum class Grade(val label: String) { GOOD("Bagus"), MID("Sedang"), BAD("Lemah") }
+
+/** Satu jenis angka sinyal: arti singkat, penjelasan, dan batas Bagus/Sedang (di bawahnya Lemah). */
+data class SignalMetric(
+    val keys: List<String>,
+    val title: String,
+    val short: String,
+    val long: String,
+    val good: Int,
+    val mid: Int,
+    val unit: String,
+) {
+    fun grade(v: Int): Grade = when {
+        v >= good -> Grade.GOOD
+        v >= mid -> Grade.MID
+        else -> Grade.BAD
+    }
+
+    val ranges: String get() = "Bagus: $good $unit ke atas · Sedang: $mid s/d $good $unit · Lemah: di bawah $mid $unit"
+}
+
+val SIGNAL_METRICS = listOf(
+    SignalMetric(
+        listOf("RSRP", "SS-RSRP"), "RSRP / SS-RSRP (dBm)", "Kekuatan sinyal dari menara",
+        "Seberapa kuat sinyal menara yang sampai ke HP. Menentukan sinyal bertahan atau putus, terutama di dalam ruangan.",
+        good = -90, mid = -105, unit = "dBm",
+    ),
+    SignalMetric(
+        listOf("RSRQ", "SS-RSRQ"), "RSRQ / SS-RSRQ (dB)", "Kualitas sinyal (kepadatan menara)",
+        "Seberapa bersih sinyal dibanding seluruh sinyal yang diterima. Turun bila menara sedang ramai atau banyak sinyal tetangga.",
+        good = -10, mid = -15, unit = "dB",
+    ),
+    SignalMetric(
+        listOf("SNR", "SS-SINR"), "SNR / SS-SINR (dB)", "Sinyal dibanding gangguan",
+        "Perbandingan sinyal yang berguna dengan gangguan (noise/interferensi). Paling berpengaruh ke kecepatan internet. Di sini angka positif, makin besar makin baik.",
+        good = 13, mid = 0, unit = "dB",
+    ),
+)
+
+fun metricOf(key: String): SignalMetric? = SIGNAL_METRICS.firstOrNull { key in it.keys }
+
+const val SIGNAL_HELP_MINUS =
+    "dBm adalah satuan daya dibanding 1 miliwatt. Sinyal yang sampai ke HP sangat kecil (jauh di bawah 1 miliwatt), jadi angkanya minus. " +
+        "Makin dekat ke 0 makin kuat: -80 dBm lebih kuat daripada -110 dBm. Setiap naik 10 berarti sinyal 10 kali lebih kuat."
+
+const val SIGNAL_HELP_HOW =
+    "Modem HP terus mengukur sinyal referensi yang dipancarkan menara. Android menyediakan hasilnya, dan Amier Monitor membacanya setiap 2 detik. " +
+        "Angka bisa naik-turun karena posisi, tembok, cuaca, dan ramainya pengguna."
+
+const val SIGNAL_HELP_PRIORITY =
+    "RSRP menentukan sinyal tetap tersambung. SNR/SINR menentukan kencang tidaknya internet. " +
+        "RSRP kuat tapi SNR rendah biasanya berarti menara ramai atau banyak gangguan."

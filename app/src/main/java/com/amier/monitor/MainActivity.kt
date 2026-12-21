@@ -128,7 +128,9 @@ class MainActivity : ComponentActivity() {
                     speed = meter.sample()
                     speedHistory = (speedHistory + speed).takeLast(GRAPH_POINTS)
                     if (tick % 2 == 0) netInfo = net.read()
-                    if (tick % 2 == 0 && pages.lastOrNull() == Page.BANDS) readBands()
+                    // Band aktif juga dibaca di tab Jaringan (keterangan kecil di kartu Sinyal seluler).
+                    val bandsVisible = pages.lastOrNull() == Page.BANDS || (pages.isEmpty() && tab == Tab.NETWORK && prefs.bandOn)
+                    if (tick % 2 == 0 && bandsVisible) readBands()
                     if (tick % 60 == 0) signalLog = prefs.signalLog
                     if (tick % 5 == 0) {
                         hasAccess = reader.hasAccess()
@@ -244,6 +246,7 @@ class MainActivity : ComponentActivity() {
                 onRefreshIp = ::loadIp,
                 onOpenCellular = { pages.add(Page.CELLULAR) },
                 onOpenBand = if (s.bandOn) ({ openBands() }) else null,
+                activeBands = if (s.bandOn) activeBandsLabel(bandView) else null,
                 speedHistory = if (s.speedGraphOn) speedHistory else null,
                 signalLog = if (s.signalLogOn) signalLog else null,
                 insets = noInsets,
@@ -361,9 +364,18 @@ class MainActivity : ComponentActivity() {
     /** Buka layar Lock band dengan pengukuran baru (kestabilan dihitung dari awal). */
     private fun openBands() {
         bandTracker = BandTracker()
-        bandView = withLocked(bandView.copy(stats = emptyList(), inferred = null, nrPresent = null, rounds = 0))
+        bandView = withLocked(bandView.copy(stats = emptyList(), inferred = null, inferredBy = null, nrPresent = null, rounds = 0))
         pages.add(Page.BANDS)
         readBands()
+    }
+
+    /** "5G n40 · 4G B3" untuk keterangan kecil di kartu Sinyal seluler; null bila belum terbaca/tidak ada izin. */
+    private fun activeBandsLabel(v: BandView): String? {
+        if (!v.permission) return null
+        return v.stats.filter { it.active }
+            .sortedWith(compareByDescending<BandStat> { it.band.rat }.thenBy { it.band.num })
+            .joinToString(" · ") { "${it.band.rat.label} ${if (it.band.unknown) "band ?" else it.band.name}" }
+            .ifEmpty { null }
     }
 
     /** Tambahkan pilihan band yang tersimpan ke tampilan. */
@@ -387,13 +399,14 @@ class MainActivity : ComponentActivity() {
             val locked = decodeBands(prefs.lockedBands)
             val cells = withNsa(r, locked)
             bandTracker.add(cells)
-            val inferred = if (r.nrUnreported != null) cells.last().band.takeIf { !it.unknown } else null
+            val guess = nsaGuess(r, locked)
             bandView = withLocked(
                 BandView(
                     permission = true,
                     sim = bandReader.dataSim(),
                     stats = bandTracker.stats(),
-                    inferred = inferred,
+                    inferred = guess?.band,
+                    inferredBy = guess?.source,
                     nrPresent = r.nrPresent,
                     rounds = bandView.rounds + 1,
                 ),

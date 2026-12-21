@@ -123,6 +123,37 @@ class BandTest {
         assertTrue(SUPPORTED_BANDS.contains(BandId(Rat.G5, 40)) && SUPPORTED_BANDS.size == 43)
     }
 
+    @Test fun nsaCocokDenganMenara() {
+        val cells = listOf(
+            CellObs(BandId(Rat.G4, 3), true, BandSample(-104)),
+            CellObs(BandId(Rat.G5, 1), false, BandSample(-99)),
+            CellObs(BandId(Rat.G5, 40), false, BandSample(-95)),
+        )
+        val r = BandRead(cells, BandSample(-95, 15), true)
+        assertEquals(NsaGuess(BandId(Rat.G5, 40), "cocok dengan sinyal 5G aktif"), nsaGuess(r, emptySet()))
+        // Band dikunci didahulukan.
+        assertEquals(BandId(Rat.G5, 1), nsaGuess(r, setOf(BandId(Rat.G5, 1)))?.band)
+        // Dua menara sama kuat → tidak bisa ditebak.
+        val dua = BandRead(cells + CellObs(BandId(Rat.G5, 78), false, BandSample(-96)), BandSample(-95), true)
+        assertNull(nsaGuess(dua, emptySet()))
+        assertNull(nsaGuess(BandRead(cells, null, false), emptySet()))
+        // Hasil tebakan direkomendasikan.
+        val t = BandTracker()
+        repeat(3) { t.add(withNsa(r, emptySet())) }
+        assertEquals(setOf(BandId(Rat.G4, 3), BandId(Rat.G5, 40)), bestPerRat(t.stats()))
+    }
+
+    @Test fun artiAngkaSinyal() {
+        assertEquals(Grade.GOOD, metricOf("SS-RSRP")!!.grade(-88))
+        assertEquals(Grade.MID, metricOf("RSRP")!!.grade(-102))
+        assertEquals(Grade.BAD, metricOf("RSRP")!!.grade(-110))
+        assertEquals(Grade.MID, metricOf("RSRQ")!!.grade(-12))
+        assertEquals(Grade.GOOD, metricOf("SS-SINR")!!.grade(21))
+        assertEquals(Grade.MID, metricOf("SNR")!!.grade(7))
+        assertEquals(Grade.BAD, metricOf("SNR")!!.grade(-2))
+        assertNull(metricOf("Lainnya"))
+    }
+
     @Test fun petunjukBandMode() {
         val steps = bandModeSteps(listOf(BandId(Rat.G5, 40), BandId(Rat.G4, 40), BandId(Rat.G4, 3)))
         assertEquals(listOf("LTE Mode (4G): FDD3, TDD40", "NR Mode (5G): N40"), steps)

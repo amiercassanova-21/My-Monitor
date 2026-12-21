@@ -229,9 +229,26 @@ data class BandRead(val cells: List<CellObs>, val nrUnreported: BandSample?, val
  */
 fun withNsa(read: BandRead, locked: Set<BandId>): List<CellObs> {
     val s = read.nrUnreported ?: return read.cells
-    val lockedNr = locked.filter { it.rat == Rat.G5 }
-    val band = lockedNr.singleOrNull() ?: BandId(Rat.G5, 0)
+    val band = nsaGuess(read, locked)?.band ?: BandId(Rat.G5, 0)
     return read.cells + CellObs(band, true, s)
+}
+
+/** Tebakan band 5G NSA yang dipakai HP beserta asalnya. */
+data class NsaGuess(val band: BandId, val source: String)
+
+/**
+ * Menebak band 5G NSA yang tidak dilaporkan HP:
+ * 1) satu-satunya band 5G yang dikunci → pasti band itu;
+ * 2) sinyalnya sama (selisih ≤ 1 dB) dengan tepat satu band menara 5G yang terdeteksi → kemungkinan besar band itu.
+ */
+fun nsaGuess(read: BandRead, locked: Set<BandId>): NsaGuess? {
+    val s = read.nrUnreported ?: return null
+    locked.filter { it.rat == Rat.G5 }.singleOrNull()?.let { return NsaGuess(it, "dari band dikunci") }
+    val match = read.cells
+        .filter { it.band.rat == Rat.G5 && !it.registered && kotlin.math.abs(it.sample.rsrp - s.rsrp) <= 1 }
+        .map { it.band }
+        .distinct()
+    return match.singleOrNull()?.let { NsaGuess(it, "cocok dengan sinyal 5G aktif") }
 }
 
 class BandReader(private val ctx: Context) {

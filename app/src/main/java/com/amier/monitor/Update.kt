@@ -51,6 +51,12 @@ object UpdateChecker {
 
 /** Catatan perubahan per versi (terbaru di atas). */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "1.4.3" to listOf(
+        "Band 5G NSA ditebak dari menara yang sinyalnya cocok, jadi rekomendasi 5G muncul tanpa harus dikunci dulu",
+        "Kartu Sinyal seluler menampilkan band aktif (mis. 5G n40 · 4G B3)",
+        "Arti tiap angka sinyal (RSRP, RSRQ, SNR/SINR) + penilaian Bagus/Sedang/Lemah",
+        "Panduan ⓘ: kenapa angka minus, cara mengukur, dan batas normalnya",
+    ),
     "1.4.2" to listOf(
         "Lock band: semua band yang didukung HP bisa dipilih (termasuk yang tidak terdeteksi)",
         "Tombol \"Simpan sebagai band dikunci\" untuk lock yang diatur langsung di BandMode",

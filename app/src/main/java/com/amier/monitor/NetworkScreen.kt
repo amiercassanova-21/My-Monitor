@@ -21,6 +21,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,7 +30,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +69,7 @@ fun NetworkScreen(
     onRefreshIp: () -> Unit,
     onOpenCellular: () -> Unit,
     onOpenBand: (() -> Unit)? = null,
+    activeBands: String? = null,
     speedHistory: List<Speed>? = null,
     signalLog: List<SignalHour>? = null,
     now: LocalDateTime = LocalDateTime.now(),
@@ -82,9 +90,10 @@ fun NetworkScreen(
                 dbm = info?.cellDbm,
                 level = info?.cellLevel ?: 0,
                 detail = info?.cellDetail.orEmpty(),
+                bands = activeBands,
             )
             if (info?.wifiDbm != null) {
-                SignalCard("WiFi", "Terhubung", info.wifiDbm, wifiLevel(info.wifiDbm), emptyList())
+                SignalCard("WiFi", "Terhubung", info.wifiDbm, wifiLevel(info.wifiDbm), emptyList(), wifi = true)
             }
             if (speedHistory != null) SpeedGraphCard(speedHistory)
             if (signalLog != null) SignalHistoryCard(signalLog, now)
@@ -146,12 +155,29 @@ fun NetworkScreen(
 }
 
 @Composable
-private fun SignalCard(title: String, subtitle: String, dbm: Int?, level: Int, detail: List<Pair<String, String>>) {
+private fun SignalCard(
+    title: String,
+    subtitle: String,
+    dbm: Int?,
+    level: Int,
+    detail: List<Pair<String, String>>,
+    bands: String? = null,
+    wifi: Boolean = false,
+) {
+    var help by remember { mutableStateOf(false) }
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(
+                            Icons.Outlined.Info,
+                            contentDescription = "Arti angka sinyal",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 6.dp).size(18.dp).clickable { help = true },
+                        )
+                    }
                     Text(
                         dbm?.let { "$it dBm" } ?: "—",
                         style = MaterialTheme.typography.displaySmall.merge(Tnum),
@@ -162,15 +188,89 @@ private fun SignalCard(title: String, subtitle: String, dbm: Int?, level: Int, d
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (bands != null) {
+                        Text(
+                            "Band aktif: $bands",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
                 SignalBars(if (dbm != null) level else -1)
             }
             if (detail.isNotEmpty()) {
                 HorizontalDivider(Modifier.padding(vertical = 12.dp))
-                detail.forEach { (k, v) -> KeyValue(k, v) }
+                detail.forEach { (k, v) -> MetricRow(k, v) }
+                Text(
+                    "Ketuk ⓘ untuk arti angka, tanda minus, dan batas normalnya.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
             }
         }
     }
+    if (help) SignalHelpDialog(wifi) { help = false }
+}
+
+/** Satu angka sinyal: nama, arti singkat, nilai, dan penilaian berwarna (Bagus/Sedang/Lemah). */
+@Composable
+private fun MetricRow(key: String, value: String) {
+    val m = metricOf(key)
+    val v = value.substringBefore(' ').toIntOrNull()
+    val grade = if (m != null && v != null) m.grade(v) else null
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(key, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (m != null) {
+                Text(m.short, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(value, style = MaterialTheme.typography.bodyMedium.merge(Tnum), fontWeight = FontWeight.Medium)
+            if (grade != null) {
+                Text(grade.label, style = MaterialTheme.typography.labelSmall, color = gradeColor(grade), fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun gradeColor(g: Grade) = when (g) {
+    Grade.GOOD -> Color(0xFF22A559)
+    Grade.MID -> Color(0xFFE0A100)
+    Grade.BAD -> Color(0xFFE5484D)
+}
+
+/** Panduan arti angka sinyal (dibuka dari ikon ⓘ). */
+@Composable
+private fun SignalHelpDialog(wifi: Boolean, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Mengerti") } },
+        title = { Text("Arti angka sinyal") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                HelpText("Kenapa angkanya minus?", SIGNAL_HELP_MINUS)
+                HelpText("Bagaimana cara mengukurnya?", SIGNAL_HELP_HOW)
+                if (wifi) {
+                    HelpText("WiFi (dBm)", "Kekuatan sinyal router WiFi. Bagus: -60 ke atas · Sedang: -60 s/d -75 · Lemah: di bawah -75.")
+                } else {
+                    HelpText("4G atau 5G?", "Nama tanpa awalan (RSRP, RSRQ, SNR) adalah sinyal 4G. Nama berawalan SS- (SS-RSRP, SS-RSRQ, SS-SINR) adalah sinyal 5G. Di 5G NSA keduanya aktif bersamaan.")
+                    SIGNAL_METRICS.distinctBy { it.title }.forEach { m -> HelpText(m.title, "${m.long}\n${m.ranges}") }
+                    HelpText("Mana yang paling penting?", SIGNAL_HELP_PRIORITY)
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun HelpText(title: String, body: String) {
+    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+    Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
 }
 
 /** Grafik garis kecepatan unduh & unggah 60 detik terakhir. */

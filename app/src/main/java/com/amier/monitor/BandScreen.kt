@@ -43,6 +43,8 @@ data class BandView(
     val lockedAt: String? = null,
     /** Band 5G aktif yang nomornya disimpulkan dari band dikunci (HP tidak melaporkannya). */
     val inferred: BandId? = null,
+    /** Asal tebakan band 5G, mis. "dari band dikunci". */
+    val inferredBy: String? = null,
     /** Ada sinyal 5G aktif; null = belum dibaca. */
     val nrPresent: Boolean? = null,
     /** Jumlah putaran pembacaan sejak layar dibuka. */
@@ -132,13 +134,13 @@ fun BandScreen(
                             }
                             list.forEachIndexed { i, st ->
                                 if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                                BandRow(st.band, st, st.band in selected, st.band in best, st.band == view.inferred) { on ->
+                                BandRow(st.band, st, st.band in selected, st.band in best, view.inferredBy.takeIf { st.band == view.inferred }) { on ->
                                     if (on) selected += st.band else selected -= st.band
                                 }
                             }
                             shownOthers.forEach { b ->
                                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                                BandRow(b, null, b in selected, false, false) { on ->
+                                BandRow(b, null, b in selected, false, null) { on ->
                                     if (on) selected += b else selected -= b
                                 }
                             }
@@ -277,7 +279,7 @@ private fun ActiveCard(view: BandView) {
                                 st.band.mhz,
                                 "${st.rsrp} dBm",
                                 st.sinr?.let { "SINR $it dB" },
-                                if (st.band == view.inferred) "dari band dikunci" else null,
+                                if (st.band == view.inferred) view.inferredBy else null,
                             ).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall.merge(Tnum),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -299,7 +301,7 @@ private fun ActiveCard(view: BandView) {
 }
 
 @Composable
-private fun BandRow(band: BandId, st: BandStat?, checked: Boolean, best: Boolean, inferred: Boolean, onCheck: (Boolean) -> Unit) {
+private fun BandRow(band: BandId, st: BandStat?, checked: Boolean, best: Boolean, inferred: String?, onCheck: (Boolean) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -316,7 +318,7 @@ private fun BandRow(band: BandId, st: BandStat?, checked: Boolean, best: Boolean
             }
             // Menara 5G yang terdeteksi tapi tidak melayani HP diberi tanda supaya tidak dikira band yang dipakai.
             val note = when {
-                inferred -> "dari band dikunci"
+                inferred != null -> inferred
                 st != null && band.rat == Rat.G5 && !st.active -> "menara sekitar"
                 else -> null
             }
