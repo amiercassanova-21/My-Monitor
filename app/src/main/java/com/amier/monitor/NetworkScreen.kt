@@ -61,6 +61,7 @@ fun NetworkScreen(
     ip: IpState?,
     onRefreshIp: () -> Unit,
     onOpenCellular: () -> Unit,
+    onOpenBand: (() -> Unit)? = null,
     speedHistory: List<Speed>? = null,
     signalLog: List<SignalHour>? = null,
     now: LocalDateTime = LocalDateTime.now(),
@@ -108,6 +109,21 @@ fun NetworkScreen(
                                 KeyValue("Lokasi", ip.ip.place)
                             }
                         }
+                    }
+                }
+            }
+            if (onOpenBand != null) {
+                AppCard(Modifier.fillMaxWidth().clickable(onClick = onOpenBand)) {
+                    Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Lock band", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Lihat band aktif, kualitas tiap band 4G/5G, lalu kunci band terbaik",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }

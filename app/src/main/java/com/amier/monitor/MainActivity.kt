@@ -57,7 +57,7 @@ import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
     private enum class Tab { HOME, HISTORY, NETWORK, TEST }
-    private enum class Page { SETTINGS, ABOUT, CELLULAR }
+    private enum class Page { SETTINGS, ABOUT, CELLULAR, BANDS }
 
     private lateinit var prefs: Prefs
     private lateinit var reader: UsageReader
@@ -80,6 +80,9 @@ class MainActivity : ComponentActivity() {
     private var testJob: Job? = null
     private var speedHistory by mutableStateOf<List<Speed>>(emptyList())
     private var signalLog by mutableStateOf<List<SignalHour>>(emptyList())
+    private lateinit var bandReader: BandReader
+    private var bandTracker = BandTracker()
+    private var bandView by mutableStateOf(BandView(permission = true, sim = null, stats = emptyList(), nrNoBand = false))
     private val icons = HashMap<String, ImageBitmap?>()
 
     private fun readSettings() = SettingsState(
@@ -99,6 +102,7 @@ class MainActivity : ComponentActivity() {
         publicIpOn = prefs.publicIpOn,
         speedGraphOn = prefs.speedGraphOn,
         signalLogOn = prefs.signalLogOn,
+        bandOn = prefs.bandOn,
         batteryFree = batteryFree,
     )
 
@@ -107,6 +111,7 @@ class MainActivity : ComponentActivity() {
         prefs = Prefs(this)
         reader = UsageReader(this)
         net = NetReader(this)
+        bandReader = BandReader(this)
         settings = readSettings()
         testHistory = prefs.speedTests
         applySystemBars(prefs.themeMode)
@@ -123,6 +128,7 @@ class MainActivity : ComponentActivity() {
                     speed = meter.sample()
                     speedHistory = (speedHistory + speed).takeLast(GRAPH_POINTS)
                     if (tick % 2 == 0) netInfo = net.read()
+                    if (tick % 2 == 0 && pages.lastOrNull() == Page.BANDS) readBands()
                     if (tick % 60 == 0) signalLog = prefs.signalLog
                     if (tick % 5 == 0) {
                         hasAccess = reader.hasAccess()
@@ -237,6 +243,7 @@ class MainActivity : ComponentActivity() {
                 ip = ip,
                 onRefreshIp = ::loadIp,
                 onOpenCellular = { pages.add(Page.CELLULAR) },
+                onOpenBand = if (s.bandOn) ({ openBands() }) else null,
                 speedHistory = if (s.speedGraphOn) speedHistory else null,
                 signalLog = if (s.signalLogOn) signalLog else null,
                 insets = noInsets,
@@ -270,6 +277,19 @@ class MainActivity : ComponentActivity() {
                 onUpdate = { openUrl(it.apkUrl ?: it.pageUrl) },
                 onBack = { pages.removeAt(pages.lastIndex) },
             )
+            Page.BANDS -> {
+                val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+                    readBands()
+                }
+                BandScreen(
+                    view = bandView,
+                    onRequestPermission = {
+                        locLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                    },
+                    onOpenBandMode = ::openBandMode,
+                    onBack = { pages.removeAt(pages.lastIndex) },
+                )
+            }
             Page.CELLULAR -> CellularScreen(
                 onRadioInfoModern = { openFirst(component("com.android.phone", "com.android.phone.settings.RadioInfo")) },
                 onRadioInfoLegacy = {
@@ -313,8 +333,69 @@ class MainActivity : ComponentActivity() {
             is SettingChange.PublicIpOn -> prefs.publicIpOn = c.on
             is SettingChange.SpeedGraph -> prefs.speedGraphOn = c.on
             is SettingChange.SignalLog -> { prefs.signalLogOn = c.on; signalLog = prefs.signalLog }
+            is SettingChange.BandLock -> prefs.bandOn = c.on
         }
         settings = readSettings()
+    }
+
+    /** Buka layar Lock band dengan pengukuran baru (kestabilan dihitung dari awal). */
+    private fun openBands() {
+        bandTracker = BandTracker()
+        bandView = bandView.copy(stats = emptyList(), nrNoBand = false)
+        pages.add(Page.BANDS)
+        readBands()
+    }
+
+    private fun readBands() {
+        val granted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            bandView = bandView.copy(permission = false)
+            return
+        }
+        try {
+            val r = bandReader.read()
+            bandTracker.add(r.cells)
+            bandView = BandView(permission = true, sim = bandReader.dataSim(), stats = bandTracker.stats(), nrNoBand = r.nrNoBand)
+        } catch (_: SecurityException) {
+            bandView = bandView.copy(permission = false)
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Buka menu BandMode MediaTek. Aplikasi lain biasanya tidak boleh membukanya langsung,
+     * jadi cadangannya: salin kode EngineerMode lalu buka aplikasi Telepon dengan kode sudah terisi.
+     */
+    private fun openBandMode() {
+        val em = "com.mediatek.engineermode"
+        val direct = listOfNotNull(
+            component(em, "$em.bandselect.BandModeSimSelect"),
+            component(em, "$em.bandselect.BandSelect"),
+            component(em, "$em.EngineerMode"),
+            packageManager.getLaunchIntentForPackage(em),
+        )
+        for (i in direct) {
+            try {
+                startActivity(i)
+                return
+            } catch (_: ActivityNotFoundException) {
+            } catch (_: SecurityException) {
+            }
+        }
+        val code = "*#*#3646633#*#*"
+        val clip = getSystemService(android.content.ClipboardManager::class.java)
+        clip.setPrimaryClip(android.content.ClipData.newPlainText("Kode EngineerMode", code))
+        try {
+            startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(code))))
+            Toast.makeText(
+                this,
+                "Kode $code sudah disalin. Kalau menu belum terbuka, hapus isi lalu tempel/ketik kodenya. Lalu: Connectivity → BandMode",
+                Toast.LENGTH_LONG,
+            ).show()
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "Kode $code disalin. Ketik di aplikasi Telepon.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun loadIp() {

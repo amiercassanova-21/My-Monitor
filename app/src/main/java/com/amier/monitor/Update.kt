@@ -51,6 +51,12 @@ object UpdateChecker {
 
 /** Catatan perubahan per versi (terbaru di atas). */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "1.4.0" to listOf(
+        "Lock band di tab Jaringan: band 4G/5G yang sedang dipakai",
+        "Kualitas tiap band dengan bar hijau (stabil), kuning (lumayan), merah (kacau) + rekomendasi band terbaik",
+        "Pilih 1 atau beberapa band, lalu petunjuk & tombol ke menu BandMode HP",
+        "Sakelar Lock band di Pengaturan → Jaringan",
+    ),
     "1.3.0" to listOf(
         "Tema gelap pekat: hitam murni (AMOLED) dengan garis tepi tipis",
         "Grafik kecepatan live 60 detik di tab Jaringan",

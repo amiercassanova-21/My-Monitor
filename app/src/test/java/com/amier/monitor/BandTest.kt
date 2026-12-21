@@ -1,0 +1,70 @@
+package com.amier.monitor
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BandTest {
+    @Test fun earfcnKeBand() {
+        assertEquals(1, lteBandOfEarfcn(300))
+        assertEquals(3, lteBandOfEarfcn(1850))
+        assertEquals(8, lteBandOfEarfcn(3500))
+        assertEquals(40, lteBandOfEarfcn(38950))
+        assertEquals(66, lteBandOfEarfcn(66786))
+        assertNull(lteBandOfEarfcn(2700))
+    }
+
+    @Test fun namaSamaDenganBandMode() {
+        assertEquals("FDD3", BandId(Rat.G4, 3).emLabel)
+        assertEquals("TDD40", BandId(Rat.G4, 40).emLabel)
+        assertEquals("N40", BandId(Rat.G5, 40).emLabel)
+        assertEquals("B3", BandId(Rat.G4, 3).name)
+        assertEquals("n78", BandId(Rat.G5, 78).name)
+        assertEquals("1800 MHz", BandId(Rat.G4, 3).mhz)
+        assertEquals("3500 MHz", BandId(Rat.G5, 78).mhz)
+        assertEquals("TDD", BandId(Rat.G5, 40).duplex)
+    }
+
+    @Test fun skorDanWarna() {
+        val bagus = List(5) { BandSample(-82, 18, -8) }
+        val lemah = List(5) { BandSample(-118, -4, -19) }
+        val goyang = listOf(-85, -105, -88, -110, -90).map { BandSample(it, 8, -12) }
+        assertEquals(BandLevel.GOOD, bandLevel(bandScore(bagus)))
+        assertEquals(BandLevel.BAD, bandLevel(bandScore(lemah)))
+        // Sinyal naik-turun dinilai lebih rendah daripada sinyal rata dengan rata-rata sama.
+        val rata = List(5) { BandSample(-96, 8, -12) }
+        assertTrue(bandScore(goyang) < bandScore(rata))
+        assertEquals(0, bandScore(emptyList()))
+    }
+
+    @Test fun pelacakDanRekomendasi() {
+        val t = BandTracker()
+        repeat(3) {
+            t.add(
+                listOf(
+                    CellObs(BandId(Rat.G4, 3), true, BandSample(-85, 15)),
+                    CellObs(BandId(Rat.G4, 3), false, BandSample(-100, 5)),
+                    CellObs(BandId(Rat.G4, 1), false, BandSample(-115, -2)),
+                    CellObs(BandId(Rat.G5, 40), false, BandSample(-88, 14)),
+                ),
+            )
+        }
+        val st = t.stats()
+        assertEquals(3, st.size)
+        val b3 = st.first { it.band.num == 3 && it.band.rat == Rat.G4 }
+        assertEquals(-85, b3.rsrp) // sel terkuat per band
+        assertTrue(b3.active)
+        assertEquals(3, b3.samples)
+        assertEquals(setOf(BandId(Rat.G4, 3), BandId(Rat.G5, 40)), bestPerRat(st))
+        // Band yang hilang lama dibuang.
+        repeat(16) { t.add(listOf(CellObs(BandId(Rat.G4, 3), true, BandSample(-85, 15)))) }
+        assertEquals(listOf(BandId(Rat.G4, 3)), t.stats().map { it.band })
+    }
+
+    @Test fun petunjukBandMode() {
+        val steps = bandModeSteps(listOf(BandId(Rat.G5, 40), BandId(Rat.G4, 40), BandId(Rat.G4, 3)))
+        assertEquals(listOf("LTE Mode (4G): FDD3, TDD40", "NR Mode (5G): N40"), steps)
+        assertTrue(bandModeSteps(emptyList()).isEmpty())
+    }
+}

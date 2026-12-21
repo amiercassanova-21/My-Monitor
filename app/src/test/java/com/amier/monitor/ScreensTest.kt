@@ -189,6 +189,43 @@ class ScreensTest {
         shot("8-jaringan")
     }
 
+    @Test fun lockBand() {
+        val t = BandTracker()
+        // 5 putaran: B3 stabil & kuat, B40 naik-turun, n40 aktif, B1 lemah.
+        repeat(5) { i ->
+            t.add(
+                listOf(
+                    CellObs(BandId(Rat.G4, 3), true, BandSample(-86 + i % 2, 14, -9)),
+                    CellObs(BandId(Rat.G4, 40), false, BandSample(listOf(-92, -108, -95, -110, -99)[i], 4, -13)),
+                    CellObs(BandId(Rat.G4, 1), false, BandSample(-117, -3, -18)),
+                    CellObs(BandId(Rat.G5, 40), true, BandSample(-89, 16, -10)),
+                    CellObs(BandId(Rat.G5, 1), false, BandSample(-104, 3, -14)),
+                ),
+            )
+        }
+        rule.setContent {
+            AppTheme(true) {
+                BandScreen(BandView(true, "SIM 1", t.stats(), nrNoBand = false), {}, {}, {})
+            }
+        }
+        rule.onNodeWithText("Band aktif saat ini").assertIsDisplayed()
+        rule.onNodeWithText("4G · B3").assertExists()
+        rule.onNodeWithText("5G · n40").assertExists()
+        shot("11-lock-band")
+        rule.onNodeWithText("Pilih yang terbaik").performClick()
+        rule.onNodeWithText("LTE Mode (4G): FDD3", substring = true).assertExists()
+        rule.onNodeWithText("NR Mode (5G): N40", substring = true).assertExists()
+        shot("11b-lock-band-dipilih")
+    }
+
+    @Test fun lockBandTanpaIzin() {
+        rule.setContent {
+            AppTheme(false) { BandScreen(BandView(false, null, emptyList(), false), {}, {}, {}) }
+        }
+        rule.onNodeWithText("Izinkan lokasi").assertIsDisplayed()
+        shot("12-lock-band-izin")
+    }
+
     @Test fun kunciJaringan() {
         rule.setContent {
             AppTheme(true) { CellularScreen({}, {}, {}, {}, {}) }

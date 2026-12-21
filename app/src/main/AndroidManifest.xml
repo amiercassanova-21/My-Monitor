@@ -16,6 +16,9 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Cek update dari rilis GitHub. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Lock band: Android hanya memberi info menara seluler (band & kualitasnya) bila ada izin lokasi. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- Nama & ikon aplikasi di daftar pemakaian per aplikasi (Android 11+ menyembunyikan aplikasi lain tanpa izin ini). -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"

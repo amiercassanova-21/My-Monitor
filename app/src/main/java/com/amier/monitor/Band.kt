@@ -1,0 +1,243 @@
+package com.amier.monitor
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Build
+import android.telephony.CellInfo
+import android.telephony.CellInfoLte
+import android.telephony.CellInfoNr
+import android.telephony.CellSignalStrengthNr
+import android.telephony.CellIdentityNr
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
+import kotlin.math.sqrt
+
+// ───────────────────────────── Data band (murni, bisa dites tanpa HP) ─────────────────────────────
+
+/** Jenis jaringan. Hanya 4G & 5G yang dinilai kualitasnya. */
+enum class Rat(val label: String, val title: String) {
+    G4("4G", "4G (LTE)"),
+    G5("5G", "5G (NR)"),
+}
+
+/** Satu band seluler, mis. 4G B3 atau 5G n40. */
+data class BandId(val rat: Rat, val num: Int) {
+    /** Nama umum: "B3" untuk 4G, "n40" untuk 5G. */
+    val name: String get() = if (rat == Rat.G5) "n$num" else "B$num"
+
+    /** Nama yang sama persis dengan layar BandMode MediaTek: FDD3 / TDD40 / N40. */
+    val emLabel: String get() = when (rat) {
+        Rat.G5 -> "N$num"
+        Rat.G4 -> if (num in LTE_TDD) "TDD$num" else "FDD$num"
+    }
+
+    /** Frekuensi kira-kira, mis. "1800 MHz". */
+    val mhz: String? get() = (if (rat == Rat.G5) NR_MHZ[num] else LTE_MHZ[num])?.let { "$it MHz" }
+
+    /** FDD atau TDD. */
+    val duplex: String get() = if (num in (if (rat == Rat.G5) NR_TDD else LTE_TDD)) "TDD" else "FDD"
+}
+
+private val LTE_TDD = setOf(33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48)
+private val NR_TDD = setOf(34, 38, 39, 40, 41, 46, 47, 48, 50, 51, 53, 77, 78, 79)
+
+private val LTE_MHZ = mapOf(
+    1 to 2100, 2 to 1900, 3 to 1800, 4 to 1700, 5 to 850, 7 to 2600, 8 to 900, 12 to 700, 13 to 700,
+    17 to 700, 18 to 850, 19 to 850, 20 to 800, 25 to 1900, 26 to 850, 28 to 700, 32 to 1500,
+    38 to 2600, 39 to 1900, 40 to 2300, 41 to 2500, 42 to 3500, 48 to 3600, 66 to 1700,
+)
+private val NR_MHZ = LTE_MHZ + mapOf(75 to 1500, 77 to 3700, 78 to 3500, 79 to 4700)
+
+/** Rentang EARFCN unduh (3GPP TS 36.101) → nomor band LTE. Dipakai bila HP tidak melaporkan band langsung. */
+private val EARFCN_DL = listOf(
+    1 to 0..599, 2 to 600..1199, 3 to 1200..1949, 4 to 1950..2399, 5 to 2400..2649, 7 to 2750..3449,
+    8 to 3450..3799, 12 to 5010..5179, 13 to 5180..5279, 17 to 5730..5849, 18 to 5850..5999,
+    19 to 6000..6149, 20 to 6150..6449, 25 to 8040..8689, 26 to 8690..9039, 28 to 9210..9659,
+    32 to 9920..10359, 38 to 37750..38249, 39 to 38250..38649, 40 to 38650..39649, 41 to 39650..41589,
+    42 to 41590..43589, 48 to 55240..56739, 66 to 66436..67335,
+)
+
+fun lteBandOfEarfcn(earfcn: Int): Int? = EARFCN_DL.firstOrNull { earfcn in it.second }?.first
+
+/** Kualitas band untuk bar warna: hijau / kuning / merah. */
+enum class BandLevel(val label: String) { GOOD("Stabil"), MID("Lumayan"), BAD("Kacau") }
+
+fun bandLevel(score: Int): BandLevel = when {
+    score >= 65 -> BandLevel.GOOD
+    score >= 40 -> BandLevel.MID
+    else -> BandLevel.BAD
+}
+
+/** Satu pengukuran sel: RSRP (dBm), SINR (dB, boleh null), RSRQ (dB, boleh null). */
+data class BandSample(val rsrp: Int, val sinr: Int? = null, val rsrq: Int? = null)
+
+/** Pengamatan satu sel dari HP. registered = sel yang sedang dipakai. */
+data class CellObs(val band: BandId, val registered: Boolean, val sample: BandSample)
+
+/** Hasil penilaian satu band. score 0..100; samples = jumlah pengukuran (kestabilan dinilai mulai 3). */
+data class BandStat(
+    val band: BandId,
+    val active: Boolean,
+    val rsrp: Int,
+    val sinr: Int?,
+    val score: Int,
+    val samples: Int,
+) {
+    val level: BandLevel get() = bandLevel(score)
+    val measuring: Boolean get() = samples < BandTracker.MIN_STABLE
+}
+
+private fun frac(v: Double, worst: Double, best: Double) = ((v - worst) / (best - worst)).coerceIn(0.0, 1.0)
+
+/**
+ * Skor 0..100 dari riwayat pengukuran satu band:
+ * kekuatan (RSRP -120..-80 dBm), kualitas (SINR -5..20 dB, atau RSRQ -20..-6 dB), dan
+ * kestabilan (simpangan RSRP; 0 dB = stabil, 8 dB atau lebih = kacau) setelah ada 3 pengukuran.
+ */
+fun bandScore(history: List<BandSample>): Int {
+    if (history.isEmpty()) return 0
+    val rsrps = history.map { it.rsrp.toDouble() }
+    val avg = rsrps.average()
+    val strength = frac(avg, -120.0, -80.0)
+    val sinrs = history.mapNotNull { it.sinr }
+    val rsrqs = history.mapNotNull { it.rsrq }
+    val quality = when {
+        sinrs.isNotEmpty() -> frac(sinrs.average(), -5.0, 20.0)
+        rsrqs.isNotEmpty() -> frac(rsrqs.average(), -20.0, -6.0)
+        else -> strength
+    }
+    val s = if (history.size >= BandTracker.MIN_STABLE) {
+        val sd = sqrt(rsrps.map { (it - avg) * (it - avg) }.average())
+        val stability = 1 - (sd / 8.0).coerceIn(0.0, 1.0)
+        0.45 * strength + 0.30 * quality + 0.25 * stability
+    } else {
+        0.55 * strength + 0.45 * quality
+    }
+    return (s * 100).toInt().coerceIn(0, 100)
+}
+
+/** Menyimpan pengukuran terakhir per band (default 30 = ±1 menit bila dibaca tiap 2 detik). */
+class BandTracker(private val keep: Int = 30) {
+    private val history = LinkedHashMap<BandId, ArrayDeque<BandSample>>()
+    private val active = HashSet<BandId>()
+    private val lastSeen = HashMap<BandId, Int>()
+    private var round = 0
+
+    /** Tambah satu putaran pembacaan. Sel terkuat per band yang dipakai; band yang hilang 15 putaran dibuang. */
+    fun add(cells: List<CellObs>) {
+        round++
+        active.clear()
+        cells.groupBy { it.band }.forEach { (band, list) ->
+            val best = list.maxBy { it.sample.rsrp }
+            val q = history.getOrPut(band) { ArrayDeque() }
+            q.addLast(best.sample)
+            while (q.size > keep) q.removeFirst()
+            lastSeen[band] = round
+            if (list.any { it.registered }) active += band
+        }
+        val stale = lastSeen.filterValues { round - it > 15 }.keys
+        stale.forEach { history.remove(it); lastSeen.remove(it) }
+    }
+
+    /** Semua band terlihat, urut skor tertinggi. */
+    fun stats(): List<BandStat> = history.map { (band, q) ->
+        val last = q.last()
+        BandStat(band, band in active, last.rsrp, last.sinr, bandScore(q), q.size)
+    }.sortedByDescending { it.score }
+
+    companion object {
+        const val MIN_STABLE = 3
+    }
+}
+
+/** Band terbaik per jenis jaringan (untuk lencana "Terbaik"). Butuh skor minimal "Lumayan". */
+fun bestPerRat(stats: List<BandStat>): Set<BandId> =
+    stats.groupBy { it.band.rat }.mapNotNull { (_, l) -> l.maxByOrNull { it.score }?.takeIf { it.score >= 40 }?.band }.toSet()
+
+/** Petunjuk centang di layar BandMode, mis. "LTE Mode: FDD3, TDD40" dan "NR Mode: N40". */
+fun bandModeSteps(selected: Collection<BandId>): List<String> {
+    val lte = selected.filter { it.rat == Rat.G4 }.sortedBy { it.num }
+    val nr = selected.filter { it.rat == Rat.G5 }.sortedBy { it.num }
+    return listOfNotNull(
+        lte.takeIf { it.isNotEmpty() }?.let { "LTE Mode (4G): " + it.joinToString(", ") { b -> b.emLabel } },
+        nr.takeIf { it.isNotEmpty() }?.let { "NR Mode (5G): " + it.joinToString(", ") { b -> b.emLabel } },
+    )
+}
+
+// ───────────────────────────── Pembaca sel dari HP ─────────────────────────────
+
+/** Hasil satu pembacaan. nrNoBand = 5G aktif tapi nomor bandnya tidak dilaporkan HP. */
+data class BandRead(val cells: List<CellObs>, val nrNoBand: Boolean)
+
+class BandReader(private val ctx: Context) {
+    private val tm = ctx.getSystemService(TelephonyManager::class.java)
+
+    private fun ok(v: Int) = v != CellInfo.UNAVAILABLE && v != Int.MIN_VALUE
+
+    /** Slot SIM data aktif, mis. "SIM 1". */
+    fun dataSim(): String? {
+        val sub = SubscriptionManager.getDefaultDataSubscriptionId()
+        if (sub == SubscriptionManager.INVALID_SUBSCRIPTION_ID) return null
+        val slot = SubscriptionManager.getSlotIndex(sub)
+        return if (slot >= 0) "SIM ${slot + 1}" else null
+    }
+
+    /** Membaca sel 4G/5G di sekitar. Melempar SecurityException bila izin lokasi belum ada. */
+    @SuppressLint("MissingPermission")
+    fun read(): BandRead {
+        val infos: List<CellInfo> = tm.allCellInfo ?: emptyList()
+        // Minta data baru untuk putaran berikutnya (allCellInfo bisa berupa cache).
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                tm.requestCellInfoUpdate(ctx.mainExecutor, object : TelephonyManager.CellInfoCallback() {
+                    override fun onCellInfo(cellInfo: MutableList<CellInfo>) {}
+                })
+            } catch (_: Exception) {
+            }
+        }
+        val out = ArrayList<CellObs>()
+        var nrNoBand = false
+        for (c in infos) {
+            when (c) {
+                is CellInfoLte -> {
+                    val id = c.cellIdentity
+                    val s = c.cellSignalStrength
+                    if (!ok(s.rsrp)) continue
+                    val band = (if (Build.VERSION.SDK_INT >= 30) id.bands.firstOrNull() else null)
+                        ?: id.earfcn.takeIf(::ok)?.let(::lteBandOfEarfcn)
+                        ?: continue
+                    out += CellObs(
+                        BandId(Rat.G4, band),
+                        c.isRegistered,
+                        BandSample(s.rsrp, s.rssnr.takeIf { ok(it) && it in -20..40 }, s.rsrq.takeIf { ok(it) && it in -34..3 }),
+                    )
+                }
+                is CellInfoNr -> {
+                    val s = c.cellSignalStrength as? CellSignalStrengthNr ?: continue
+                    if (!ok(s.ssRsrp)) continue
+                    val id = c.cellIdentity as? CellIdentityNr
+                    val band = if (Build.VERSION.SDK_INT >= 30) id?.bands?.firstOrNull() else null
+                    if (band == null) {
+                        if (c.isRegistered) nrNoBand = true
+                        continue
+                    }
+                    out += CellObs(
+                        BandId(Rat.G5, band),
+                        c.isRegistered,
+                        BandSample(s.ssRsrp, s.ssSinr.takeIf { ok(it) && it in -23..40 }, s.ssRsrq.takeIf { ok(it) && it in -43..20 }),
+                    )
+                }
+            }
+        }
+        // 5G NSA: sel 5G sering tidak masuk daftar sel; tandai bila sinyal 5G ada tapi bandnya tidak dilaporkan.
+        if (out.none { it.band.rat == Rat.G5 && it.registered }) {
+            val nrSignal = try {
+                tm.signalStrength?.cellSignalStrengths?.any { it is CellSignalStrengthNr }
+            } catch (_: Exception) {
+                null
+            }
+            if (nrSignal == true) nrNoBand = true
+        }
+        return BandRead(out, nrNoBand)
+    }
+}

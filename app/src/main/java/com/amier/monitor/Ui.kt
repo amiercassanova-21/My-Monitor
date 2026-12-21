@@ -478,6 +478,7 @@ data class SettingsState(
     val publicIpOn: Boolean,
     val speedGraphOn: Boolean,
     val signalLogOn: Boolean,
+    val bandOn: Boolean = true,
     val batteryFree: Boolean,
 )
 
@@ -498,6 +499,7 @@ sealed interface SettingChange {
     data class PublicIpOn(val on: Boolean) : SettingChange
     data class SpeedGraph(val on: Boolean) : SettingChange
     data class SignalLog(val on: Boolean) : SettingChange
+    data class BandLock(val on: Boolean) : SettingChange
 }
 
 private fun themeLabel(mode: String) = when (mode) {
@@ -571,6 +573,9 @@ fun SettingsScreen(
                 SwitchRow("Riwayat sinyal", "Catat kekuatan sinyal tiap jam (tab Jaringan)", state.signalLogOn) { onChange(SettingChange.SignalLog(it)) }
             }
             Group("Jaringan") {
+                SwitchRow("Lock band", "Band aktif, kualitas tiap band, dan petunjuk kunci band (tab Jaringan)", state.bandOn) {
+                    onChange(SettingChange.BandLock(it))
+                }
                 NavRow("Kunci jaringan", "Info radio & menu jaringan seluler (pilih 4G/5G)", onOpenCellular)
             }
             Group("Lainnya") {

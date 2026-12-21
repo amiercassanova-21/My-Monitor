@@ -256,6 +256,7 @@ class Prefs(ctx: Context) {
 
     /** Riwayat sinyal per jam (dicatat service tiap menit). */
     var signalLogOn: Boolean get() = bool("signal_log_on", true); set(v) = setBool("signal_log_on", v)
+    var bandOn: Boolean get() = bool("band_on", true); set(v) = setBool("band_on", v)
     var signalLog: List<SignalHour>
         get() = (sp.getString("signal_log", "") ?: "").split(";").mapNotNull(SignalHour::decode)
         set(v) = sp.edit().putString("signal_log", v.joinToString(";") { it.encode() }).apply()

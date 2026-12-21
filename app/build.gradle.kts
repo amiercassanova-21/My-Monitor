@@ -16,7 +16,7 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = 1000 + buildNumber
-        versionName = "1.3.0"
+        versionName = "1.4.0"
         buildConfigField("int", "BUILD_NUMBER", buildNumber.toString())
     }
 
