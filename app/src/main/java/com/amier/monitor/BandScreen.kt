@@ -39,6 +39,8 @@ data class BandView(
     val sim: String?,
     val stats: List<BandStat>,
     val nrNoBand: Boolean,
+    val locked: Set<BandId> = emptySet(),
+    val lockedAt: String? = null,
 )
 
 private val Green = Color(0xFF22A559)
@@ -56,10 +58,12 @@ private fun levelColor(l: BandLevel) = when (l) {
 fun BandScreen(
     view: BandView,
     onRequestPermission: () -> Unit,
-    onOpenBandMode: () -> Unit,
+    onOpenBandMode: (List<BandId>) -> Unit,
+    onClearLock: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val selected = remember { mutableStateListOf<BandId>() }
+    // Pilihan dimulai dari band yang terakhir dikunci.
+    val selected = remember { mutableStateListOf<BandId>().apply { addAll(view.locked) } }
     val best = bestPerRat(view.stats)
     Scaffold(topBar = { BackBar("Lock band", onBack) }) { pad ->
         Column(
@@ -84,6 +88,7 @@ fun BandScreen(
                     }
                 }
             } else {
+                if (view.locked.isNotEmpty()) LockedCard(view, onClearLock)
                 ActiveCard(view)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -130,9 +135,59 @@ fun BandScreen(
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
-            StepsCard(view.sim, selected, onOpenBandMode)
+            StepsCard(view.sim, selected) { onOpenBandMode(selected.toList()) }
             TipsCard()
             Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+/** Pilihan band terakhir yang dikunci + cek otomatis apakah HP sudah memakainya. */
+@Composable
+private fun LockedCard(view: BandView, onClear: () -> Unit) {
+    val check = lockCheck(view.locked, view.stats)
+    val (color, title, note) = when (check) {
+        is LockCheck.Ok -> Triple(Green, "Lock berhasil", "HP sedang memakai ${check.active.joinToString(", ") { it.name }}, sesuai pilihan.")
+        is LockCheck.NotApplied -> Triple(
+            Yellow,
+            "Belum diterapkan",
+            "HP masih memakai ${check.active.joinToString(", ") { it.name }}. Buka BandMode, centang sesuai petunjuk, lalu tekan SET.",
+        )
+        LockCheck.Unknown -> Triple(
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            "Menunggu data band aktif",
+            "Status dicek otomatis begitu band aktif terbaca.",
+        )
+    }
+    val steps = bandModeSteps(view.locked)
+    AppCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Band dikunci", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = onClear) { Text("Hapus") }
+            }
+            Text(
+                view.locked.sortedWith(compareByDescending<BandId> { it.rat }.thenBy { it.num })
+                    .joinToString(" + ") { "${it.rat.label} ${it.name}" },
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                listOfNotNull(steps.joinToString(" · ").ifEmpty { null }, view.lockedAt?.let { "disimpan $it" }).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Column(
+                Modifier
+                    .padding(top = 12.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(color.copy(alpha = 0.12f))
+                    .padding(12.dp),
+            ) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = color, fontWeight = FontWeight.SemiBold)
+                Text(note, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
+            }
         }
     }
 }
@@ -271,7 +326,23 @@ private fun StepsCard(sim: String?, selected: List<BandId>, onOpenBandMode: () -
             } else {
                 listOf("Di BandMode → $simText, biarkan tercentang hanya:") +
                     steps.map { "• $it" } +
-                    listOf("Hilangkan centang band lain di kelompok yang sama, lalu tekan SET.")
+                    listOf(
+                        "Hilangkan centang band lain di kelompok yang sama, lalu tekan SET.",
+                        "Kelompok yang tidak disebut (GSM/UMTS/LTE/NR) biarkan seperti semula.",
+                    )
+            }
+            if (missingAnchor(selected)) {
+                Text(
+                    "Tambahkan minimal 1 band 4G sebagai jangkar. Tanpa 4G, sinyal 5G bisa hilang.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Red,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .padding(top = 10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Red.copy(alpha = 0.12f))
+                        .padding(10.dp),
+                )
             }
             lines.forEach {
                 Text(

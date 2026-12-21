@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -205,7 +206,7 @@ class ScreensTest {
         }
         rule.setContent {
             AppTheme(true) {
-                BandScreen(BandView(true, "SIM 1", t.stats(), nrNoBand = false), {}, {}, {})
+                BandScreen(BandView(true, "SIM 1", t.stats(), nrNoBand = false), {}, {}, {}, {})
             }
         }
         rule.onNodeWithText("Band aktif saat ini").assertIsDisplayed()
@@ -218,9 +219,34 @@ class ScreensTest {
         shot("11b-lock-band-dipilih")
     }
 
+    @Test fun lockBandTersimpanDanPeringatanJangkar() {
+        val t = BandTracker()
+        repeat(4) {
+            t.add(
+                listOf(
+                    CellObs(BandId(Rat.G4, 3), true, BandSample(-105, 0, -14)),
+                    CellObs(BandId(Rat.G4, 1), false, BandSample(-114, -3, -17)),
+                    CellObs(BandId(Rat.G5, 1), false, BandSample(-100, 12, -11)),
+                ),
+            )
+        }
+        val locked = setOf(BandId(Rat.G4, 3), BandId(Rat.G5, 1))
+        rule.setContent {
+            AppTheme(true) {
+                BandScreen(BandView(true, "SIM 1", t.stats(), nrNoBand = true, locked = locked, lockedAt = "21 Des, 22.40"), {}, {}, {}, {})
+            }
+        }
+        rule.onNodeWithText("Band dikunci").assertIsDisplayed()
+        rule.onNodeWithText("Lock berhasil").assertIsDisplayed()
+        shot("13-lock-band-tersimpan")
+        // Hilangkan centang B3 → hanya 5G → peringatan jangkar muncul.
+        rule.onAllNodesWithText("B3")[0].performScrollTo().performClick()
+        rule.onNodeWithText("Tambahkan minimal 1 band 4G", substring = true).assertExists()
+    }
+
     @Test fun lockBandTanpaIzin() {
         rule.setContent {
-            AppTheme(false) { BandScreen(BandView(false, null, emptyList(), false), {}, {}, {}) }
+            AppTheme(false) { BandScreen(BandView(false, null, emptyList(), false), {}, {}, {}, {}) }
         }
         rule.onNodeWithText("Izinkan lokasi").assertIsDisplayed()
         shot("12-lock-band-izin")

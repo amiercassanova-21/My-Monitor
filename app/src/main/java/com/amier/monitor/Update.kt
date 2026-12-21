@@ -51,6 +51,12 @@ object UpdateChecker {
 
 /** Catatan perubahan per versi (terbaru di atas). */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "1.4.1" to listOf(
+        "Lock band: \"Pilih yang terbaik\" selalu menyertakan 1 band 4G sebagai jangkar",
+        "Peringatan bila hanya band 5G yang dicentang",
+        "Pilihan band disimpan & dicek otomatis: \"Lock berhasil\" atau \"Belum diterapkan\"",
+        "Petunjuk BandMode lebih jelas",
+    ),
     "1.4.0" to listOf(
         "Lock band di tab Jaringan: band 4G/5G yang sedang dipakai",
         "Kualitas tiap band dengan bar hijau (stabil), kuning (lumayan), merah (kacau) + rekomendasi band terbaik",

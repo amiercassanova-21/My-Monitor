@@ -150,9 +150,49 @@ class BandTracker(private val keep: Int = 30) {
     }
 }
 
-/** Band terbaik per jenis jaringan (untuk lencana "Terbaik"). Butuh skor minimal "Lumayan". */
-fun bestPerRat(stats: List<BandStat>): Set<BandId> =
-    stats.groupBy { it.band.rat }.mapNotNull { (_, l) -> l.maxByOrNull { it.score }?.takeIf { it.score >= 40 }?.band }.toSet()
+/**
+ * Rekomendasi "Pilih yang terbaik": band 4G terbaik SELALU ikut (jangkar untuk 5G NSA, walau nilainya merah),
+ * ditambah band 5G terbaik bila nilainya minimal "Lumayan".
+ */
+fun bestPerRat(stats: List<BandStat>): Set<BandId> {
+    val lte = stats.filter { it.band.rat == Rat.G4 }.maxByOrNull { it.score }?.band
+    val nr = stats.filter { it.band.rat == Rat.G5 }.maxByOrNull { it.score }?.takeIf { it.score >= 40 }?.band
+    return setOfNotNull(lte, nr)
+}
+
+/** Ada band 5G dipilih tanpa satu pun band 4G (5G bisa hilang karena tidak ada jangkar). */
+fun missingAnchor(selected: Collection<BandId>): Boolean =
+    selected.any { it.rat == Rat.G5 } && selected.none { it.rat == Rat.G4 }
+
+/** Simpan pilihan band sebagai teks, mis. "4:3,5:1". */
+fun encodeBands(bands: Collection<BandId>): String =
+    bands.sortedWith(compareBy({ it.rat }, { it.num })).joinToString(",") { "${it.rat.label.first()}:${it.num}" }
+
+fun decodeBands(s: String): Set<BandId> = s.split(',').mapNotNull { part ->
+    val (r, n) = part.split(':').takeIf { it.size == 2 } ?: return@mapNotNull null
+    val rat = when (r) { "4" -> Rat.G4; "5" -> Rat.G5; else -> return@mapNotNull null }
+    n.toIntOrNull()?.let { BandId(rat, it) }
+}.toSet()
+
+/** Hasil cek apakah band aktif sesuai pilihan yang dikunci. */
+sealed interface LockCheck {
+    /** Belum bisa dicek (band aktif belum terbaca / jenis jaringannya tidak dikunci). */
+    data object Unknown : LockCheck
+    data class Ok(val active: List<BandId>) : LockCheck
+    data class NotApplied(val active: List<BandId>) : LockCheck
+}
+
+/**
+ * Bandingkan band aktif dengan pilihan yang dikunci. Hanya jenis jaringan yang ikut dikunci yang dicek
+ * (mis. bila hanya 4G yang dipilih, band 5G aktif tidak dinilai).
+ */
+fun lockCheck(locked: Set<BandId>, stats: List<BandStat>): LockCheck {
+    if (locked.isEmpty()) return LockCheck.Unknown
+    val rats = locked.map { it.rat }.toSet()
+    val active = stats.filter { it.active && it.band.rat in rats }.map { it.band }
+    if (active.isEmpty()) return LockCheck.Unknown
+    return if (active.all { it in locked }) LockCheck.Ok(active) else LockCheck.NotApplied(active.filter { it !in locked })
+}
 
 /** Petunjuk centang di layar BandMode, mis. "LTE Mode: FDD3, TDD40" dan "NR Mode: N40". */
 fun bandModeSteps(selected: Collection<BandId>): List<String> {

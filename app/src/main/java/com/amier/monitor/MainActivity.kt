@@ -286,7 +286,19 @@ class MainActivity : ComponentActivity() {
                     onRequestPermission = {
                         locLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                     },
-                    onOpenBandMode = ::openBandMode,
+                    onOpenBandMode = { sel ->
+                        if (sel.isNotEmpty()) {
+                            prefs.lockedBands = encodeBands(sel)
+                            prefs.lockedAt = System.currentTimeMillis()
+                            bandView = withLocked(bandView)
+                        }
+                        openBandMode()
+                    },
+                    onClearLock = {
+                        prefs.lockedBands = ""
+                        prefs.lockedAt = 0L
+                        bandView = withLocked(bandView)
+                    },
                     onBack = { pages.removeAt(pages.lastIndex) },
                 )
             }
@@ -341,9 +353,18 @@ class MainActivity : ComponentActivity() {
     /** Buka layar Lock band dengan pengukuran baru (kestabilan dihitung dari awal). */
     private fun openBands() {
         bandTracker = BandTracker()
-        bandView = bandView.copy(stats = emptyList(), nrNoBand = false)
+        bandView = withLocked(bandView.copy(stats = emptyList(), nrNoBand = false))
         pages.add(Page.BANDS)
         readBands()
+    }
+
+    /** Tambahkan pilihan band yang tersimpan ke tampilan. */
+    private fun withLocked(v: BandView): BandView {
+        val at = prefs.lockedAt.takeIf { it > 0 }?.let {
+            java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern("d MMM, HH.mm", ID_LOCALE))
+        }
+        return v.copy(locked = decodeBands(prefs.lockedBands), lockedAt = at)
     }
 
     private fun readBands() {
@@ -356,7 +377,7 @@ class MainActivity : ComponentActivity() {
         try {
             val r = bandReader.read()
             bandTracker.add(r.cells)
-            bandView = BandView(permission = true, sim = bandReader.dataSim(), stats = bandTracker.stats(), nrNoBand = r.nrNoBand)
+            bandView = withLocked(BandView(permission = true, sim = bandReader.dataSim(), stats = bandTracker.stats(), nrNoBand = r.nrNoBand))
         } catch (_: SecurityException) {
             bandView = bandView.copy(permission = false)
         } catch (_: Exception) {

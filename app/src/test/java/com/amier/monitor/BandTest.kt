@@ -62,6 +62,44 @@ class BandTest {
         assertEquals(listOf(BandId(Rat.G4, 3)), t.stats().map { it.band })
     }
 
+    @Test fun jangkar4GSelaluDipilih() {
+        val t = BandTracker()
+        repeat(3) {
+            t.add(
+                listOf(
+                    CellObs(BandId(Rat.G4, 3), true, BandSample(-112, -2, -17)), // merah
+                    CellObs(BandId(Rat.G4, 1), false, BandSample(-118, -4, -19)),
+                    CellObs(BandId(Rat.G5, 1), false, BandSample(-90, 14, -10)),
+                ),
+            )
+        }
+        assertEquals(setOf(BandId(Rat.G4, 3), BandId(Rat.G5, 1)), bestPerRat(t.stats()))
+        assertTrue(missingAnchor(listOf(BandId(Rat.G5, 1))))
+        assertTrue(!missingAnchor(listOf(BandId(Rat.G5, 1), BandId(Rat.G4, 3))))
+        assertTrue(!missingAnchor(listOf(BandId(Rat.G4, 3))))
+    }
+
+    @Test fun simpanPilihanDanCekLock() {
+        val sel = setOf(BandId(Rat.G5, 1), BandId(Rat.G4, 3), BandId(Rat.G4, 40))
+        assertEquals("4:3,4:40,5:1", encodeBands(sel))
+        assertEquals(sel, decodeBands(encodeBands(sel)))
+        assertTrue(decodeBands("").isEmpty())
+        assertTrue(decodeBands("x:1,4:abc").isEmpty())
+
+        fun stat(b: BandId, active: Boolean) = BandStat(b, active, -95, 5, 60, 5)
+        val ok = lockCheck(sel, listOf(stat(BandId(Rat.G4, 3), true), stat(BandId(Rat.G4, 1), false)))
+        assertEquals(LockCheck.Ok(listOf(BandId(Rat.G4, 3))), ok)
+        val bad = lockCheck(sel, listOf(stat(BandId(Rat.G4, 1), true)))
+        assertEquals(LockCheck.NotApplied(listOf(BandId(Rat.G4, 1))), bad)
+        assertEquals(LockCheck.Unknown, lockCheck(sel, listOf(stat(BandId(Rat.G4, 3), false))))
+        // Hanya 4G dikunci: band 5G aktif tidak dinilai.
+        assertEquals(
+            LockCheck.Ok(listOf(BandId(Rat.G4, 3))),
+            lockCheck(setOf(BandId(Rat.G4, 3)), listOf(stat(BandId(Rat.G4, 3), true), stat(BandId(Rat.G5, 78), true))),
+        )
+        assertEquals(LockCheck.Unknown, lockCheck(emptySet(), listOf(stat(BandId(Rat.G4, 3), true))))
+    }
+
     @Test fun petunjukBandMode() {
         val steps = bandModeSteps(listOf(BandId(Rat.G5, 40), BandId(Rat.G4, 40), BandId(Rat.G4, 3)))
         assertEquals(listOf("LTE Mode (4G): FDD3, TDD40", "NR Mode (5G): N40"), steps)

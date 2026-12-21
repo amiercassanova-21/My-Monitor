@@ -257,6 +257,14 @@ class Prefs(ctx: Context) {
     /** Riwayat sinyal per jam (dicatat service tiap menit). */
     var signalLogOn: Boolean get() = bool("signal_log_on", true); set(v) = setBool("signal_log_on", v)
     var bandOn: Boolean get() = bool("band_on", true); set(v) = setBool("band_on", v)
+
+    /** Pilihan band terakhir yang dikunci user, mis. "4:3,5:1" (lihat encodeBands). */
+    var lockedBands: String
+        get() = sp.getString("locked_bands", "") ?: ""
+        set(v) = sp.edit().putString("locked_bands", v).apply()
+    var lockedAt: Long
+        get() = sp.getLong("locked_at", 0L)
+        set(v) = sp.edit().putLong("locked_at", v).apply()
     var signalLog: List<SignalHour>
         get() = (sp.getString("signal_log", "") ?: "").split(";").mapNotNull(SignalHour::decode)
         set(v) = sp.edit().putString("signal_log", v.joinToString(";") { it.encode() }).apply()
