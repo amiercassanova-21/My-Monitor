@@ -317,7 +317,7 @@ private fun SimPermissionCard(onAllow: () -> Unit) {
         Column(Modifier.padding(20.dp)) {
             Text("Sinyal SIM lain", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Untuk menampilkan sinyal SIM kedua, Amier Monitor perlu izin membaca info SIM (operator & sinyal). Android menampilkannya sebagai izin "Telepon"; Amier Monitor tidak menelepon dan tidak membaca nomor.",
+                "Untuk menampilkan sinyal SIM kedua, Amier Monitor perlu izin membaca info SIM (operator & sinyal). Android menampilkannya sebagai izin \"Telepon\"; Amier Monitor tidak menelepon dan tidak membaca nomor.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp, bottom = 12.dp),
