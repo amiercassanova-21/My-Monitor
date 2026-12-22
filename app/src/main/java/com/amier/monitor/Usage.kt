@@ -23,8 +23,8 @@ data class Snapshot(val today: Usage, val cycle: Usage, val cycleFrom: LocalDate
 
 data class DayUsage(val date: LocalDate, val usage: Usage)
 
-/** [pkg] null untuk UID khusus (sistem, tethering, aplikasi terhapus). */
-data class AppUsage(val uid: Int, val name: String, val pkg: String?, val usage: Usage)
+/** [pkg] null untuk UID khusus (sistem, tethering, aplikasi terhapus). [bg] = byte latar belakang (STATE_DEFAULT). */
+data class AppUsage(val uid: Int, val name: String, val pkg: String?, val usage: Usage, val bg: Long = 0L)
 
 /** Pemakaian data resmi perangkat dari NetworkStatsManager (sumber yang sama dengan Setelan HP). */
 class UsageReader(private val ctx: Context) {
@@ -80,9 +80,13 @@ class UsageReader(private val ctx: Context) {
                 val b = NetworkStats.Bucket()
                 while (stats.hasNextBucket()) {
                     stats.getNextBucket(b)
+                    val isBg = b.state == NetworkStats.Bucket.STATE_DEFAULT
                     // STATE_DEFAULT = pemakaian saat aplikasi tidak di layar (latar belakang).
-                    if (backgroundOnly && b.state != NetworkStats.Bucket.STATE_DEFAULT) continue
-                    byUid.getOrPut(b.uid) { LongArray(2) }[idx] += b.rxBytes + b.txBytes
+                    if (backgroundOnly && !isBg) continue
+                    val arr = byUid.getOrPut(b.uid) { LongArray(3) }
+                    val total = b.rxBytes + b.txBytes
+                    arr[idx] += total
+                    if (isBg) arr[2] += total
                 }
                 stats.close()
             } catch (e: Exception) {
@@ -93,7 +97,7 @@ class UsageReader(private val ctx: Context) {
         collect(ConnectivityManager.TYPE_WIFI, 1)
         return byUid.map { (uid, v) ->
             val (name, pkg) = appName(uid)
-            AppUsage(uid, name, pkg, Usage(v[0], v[1]))
+            AppUsage(uid, name, pkg, Usage(v[0], v[1]), v[2])
         }.filter { it.usage.total > 0 }.sortedByDescending { it.usage.total }
     }
 
@@ -229,6 +233,9 @@ class Prefs(ctx: Context) {
     var floatOn: Boolean get() = bool("float_on", false); set(v) = setBool("float_on", v)
     var floatX: Int get() = sp.getInt("float_x", 24); set(v) = sp.edit().putInt("float_x", v).apply()
     var floatY: Int get() = sp.getInt("float_y", 160); set(v) = sp.edit().putInt("float_y", v).apply()
+    var floatCompact: Boolean get() = bool("float_compact", false); set(v) = setBool("float_compact", v)
+    var floatPing: Boolean get() = bool("float_ping", true); set(v) = setBool("float_ping", v)
+    var floatAutoHide: Boolean get() = bool("float_autohide", false); set(v) = setBool("float_autohide", v)
 
     var speedTestOn: Boolean get() = bool("speedtest_on", true); set(v) = setBool("speedtest_on", v)
     var shareOn: Boolean get() = bool("share_on", true); set(v) = setBool("share_on", v)
@@ -240,10 +247,24 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("bg_alert_mb", 500).coerceAtLeast(1)
         set(v) = sp.edit().putInt("bg_alert_mb", v.coerceAtLeast(1)).apply()
 
+    /** Paket aplikasi yang diabaikan dari peringatan latar belakang (whitelist). */
+    var bgAlertIgnore: Set<String>
+        get() = (sp.getString("bg_alert_ignore", "") ?: "").split(",").filter { it.isNotBlank() }.toSet()
+        set(v) = sp.edit().putString("bg_alert_ignore", v.filter { it.isNotBlank() }.sorted().joinToString(",")).apply()
+
     /** "tanggal:uid,uid" aplikasi yang sudah diperingatkan hari itu. */
     var bgAlerted: String
         get() = sp.getString("bg_alerted", "") ?: ""
         set(v) = sp.edit().putString("bg_alerted", v).apply()
+
+    /** Jam hening notifikasi peringatan (bawaan 22.00–06.00). */
+    var quietOn: Boolean get() = bool("quiet_on", false); set(v) = setBool("quiet_on", v)
+    var quietStart: Int
+        get() = sp.getInt("quiet_start", 22).coerceIn(0, 23)
+        set(v) = sp.edit().putInt("quiet_start", v.coerceIn(0, 23)).apply()
+    var quietEnd: Int
+        get() = sp.getInt("quiet_end", 6).coerceIn(0, 23)
+        set(v) = sp.edit().putInt("quiet_end", v.coerceIn(0, 23)).apply()
 
     /** Ringkasan mingguan (Minggu pukul 20.00). */
     var weeklyOn: Boolean get() = bool("weekly_on", true); set(v) = setBool("weekly_on", v)
@@ -273,6 +294,11 @@ class Prefs(ctx: Context) {
     var lastBandsAt: Long
         get() = sp.getLong("last_bands_at", 0L)
         set(v) = sp.edit().putLong("last_bands_at", v).apply()
+
+    /** Log perpindahan band aktif (terbaru di depan). */
+    var bandLog: List<BandChange>
+        get() = (sp.getString("band_log", "") ?: "").split(";").mapNotNull(BandChange::decode)
+        set(v) = sp.edit().putString("band_log", v.take(20).joinToString(";") { it.encode() }).apply()
     var simsOn: Boolean get() = bool("sims_on", true); set(v) = setBool("sims_on", v)
     var signalLog: List<SignalHour>
         get() = (sp.getString("signal_log", "") ?: "").split(";").mapNotNull(SignalHour::decode)

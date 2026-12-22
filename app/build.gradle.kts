@@ -16,7 +16,7 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = 1000 + buildNumber
-        versionName = "1.5.0"
+        versionName = "1.6.0"
         buildConfigField("int", "BUILD_NUMBER", buildNumber.toString())
     }
 
@@ -34,7 +34,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (System.getenv("KEYSTORE_FILE") != null) signingConfigs.getByName("release")
             else signingConfigs.getByName("debug")
         }

@@ -46,6 +46,41 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.OutlinedTextField
+
+/** Filter daftar pemakaian per aplikasi. */
+enum class AppFilter(val label: String) {
+    ALL("Semua"),
+    MOBILE("Seluler"),
+    WIFI("WiFi"),
+    BG("Latar belakang"),
+}
+
+/** Saring & urutkan daftar aplikasi berdasarkan pencarian dan filter jenis trafik. */
+fun filterApps(apps: List<AppUsage>, query: String, filter: AppFilter): List<AppUsage> {
+    val q = query.trim()
+    return apps
+        .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) || (it.pkg?.contains(q, ignoreCase = true) == true) }
+        .filter {
+            when (filter) {
+                AppFilter.ALL -> true
+                AppFilter.MOBILE -> it.usage.mobile > 0L
+                AppFilter.WIFI -> it.usage.wifi > 0L
+                AppFilter.BG -> it.bg > 0L
+            }
+        }
+        .sortedByDescending {
+            when (filter) {
+                AppFilter.ALL -> it.usage.total
+                AppFilter.MOBILE -> it.usage.mobile
+                AppFilter.WIFI -> it.usage.wifi
+                AppFilter.BG -> it.bg
+            }
+        }
+}
+
 /**
  * Riwayat (desain 1): grafik batang bertumpuk seluler/WiFi per hari + daftar per tanggal atau per aplikasi.
  * Pemuat data diberikan dari luar supaya layar ini bisa dites tanpa izin Akses penggunaan.
@@ -63,6 +98,8 @@ fun HistoryScreen(
 ) {
     var range by rememberSaveable { mutableStateOf(Range.CYCLE) }
     var byApp by rememberSaveable { mutableStateOf(false) }
+    var appFilter by rememberSaveable { mutableStateOf(AppFilter.ALL) }
+    var appQuery by rememberSaveable { mutableStateOf("") }
     var days by remember { mutableStateOf<List<DayUsage>>(emptyList()) }
     var apps by remember { mutableStateOf<List<AppUsage>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -76,6 +113,8 @@ fun HistoryScreen(
         apps = loadApps(from, to)
         loading = false
     }
+
+    val filteredApps = remember(apps, appQuery, appFilter) { filterApps(apps, appQuery, appFilter) }
 
     Scaffold(contentWindowInsets = insets, topBar = { BackBar("Riwayat", onBack) }) { pad ->
         LazyColumn(
@@ -105,22 +144,56 @@ fun HistoryScreen(
                     ) { Text("Per aplikasi") }
                 }
             }
+            if (byApp && !loading) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = appQuery,
+                            onValueChange = { appQuery = it },
+                            placeholder = { Text("Cari aplikasi…") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            AppFilter.entries.forEach { f ->
+                                FilterChip(
+                                    selected = appFilter == f,
+                                    onClick = { appFilter = f },
+                                    label = { Text(f.label) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             when {
                 loading -> item {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 }
                 !byApp -> items(days.reversed(), key = { it.date.toString() }) { d -> DayRow(d, d.date == today) }
-                apps.isEmpty() -> item {
+                filteredApps.isEmpty() -> item {
                     Text(
-                        "Belum ada data pemakaian aplikasi di rentang ini.",
+                        if (apps.isEmpty()) "Belum ada data pemakaian aplikasi di rentang ini."
+                        else "Tidak ada aplikasi yang cocok dengan pencarian/filter.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 16.dp),
                     )
                 }
                 else -> {
-                    val max = apps.first().usage.total.coerceAtLeast(1L)
-                    items(apps, key = { it.uid }) { a -> AppRow(a, max, appIcon) }
+                    val max = filteredApps.maxOf {
+                        when (appFilter) {
+                            AppFilter.ALL -> it.usage.total
+                            AppFilter.MOBILE -> it.usage.mobile
+                            AppFilter.WIFI -> it.usage.wifi
+                            AppFilter.BG -> it.bg
+                        }
+                    }.coerceAtLeast(1L)
+                    items(filteredApps, key = { it.uid }) { a -> AppRow(a, max, appFilter, appIcon) }
                 }
             }
             item { Spacer(Modifier.height(16.dp)) }
@@ -190,8 +263,19 @@ private fun DayRow(d: DayUsage, isToday: Boolean) {
 }
 
 @Composable
-private fun AppRow(a: AppUsage, max: Long, appIcon: (String) -> ImageBitmap?) {
+private fun AppRow(a: AppUsage, max: Long, filter: AppFilter, appIcon: (String) -> ImageBitmap?) {
     val icon = remember(a.pkg) { a.pkg?.let(appIcon) }
+    val headline = when (filter) {
+        AppFilter.ALL -> a.usage.total
+        AppFilter.MOBILE -> a.usage.mobile
+        AppFilter.WIFI -> a.usage.wifi
+        AppFilter.BG -> a.bg
+    }
+    val barUsage = when (filter) {
+        AppFilter.MOBILE -> Usage(a.usage.mobile, 0)
+        AppFilter.WIFI -> Usage(0, a.usage.wifi)
+        else -> a.usage
+    }
     Column {
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
@@ -204,18 +288,24 @@ private fun AppRow(a: AppUsage, max: Long, appIcon: (String) -> ImageBitmap?) {
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(a.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "Seluler ${formatBytes(a.usage.mobile)} · WiFi ${formatBytes(a.usage.wifi)}",
+                    if (filter == AppFilter.BG) "${a.name} · latar" else a.name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    if (filter == AppFilter.BG) "Latar belakang ${formatBytes(a.bg)} · Total ${formatBytes(a.usage.total)}"
+                    else "Seluler ${formatBytes(a.usage.mobile)} · WiFi ${formatBytes(a.usage.wifi)}",
                     style = MaterialTheme.typography.bodySmall.merge(Tnum),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Spacer(Modifier.width(8.dp))
-            Text(formatBytes(a.usage.total), style = MaterialTheme.typography.bodyLarge.merge(Tnum), fontWeight = FontWeight.SemiBold)
+            Text(formatBytes(headline), style = MaterialTheme.typography.bodyLarge.merge(Tnum), fontWeight = FontWeight.SemiBold)
         }
-        // Panjang bilah = porsi dibanding aplikasi terboros.
-        Box(Modifier.fillMaxWidth(a.usage.total.toFloat() / max)) { SplitBar(a.usage, height = 4) }
+        // Panjang bilah = porsi dibanding aplikasi terboros di filter aktif.
+        Box(Modifier.fillMaxWidth((headline.toFloat() / max).coerceIn(0f, 1f))) { SplitBar(barUsage, height = 4) }
         Spacer(Modifier.height(6.dp))
         HorizontalDivider()
     }

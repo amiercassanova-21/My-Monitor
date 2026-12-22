@@ -288,3 +288,59 @@ const val PING_HELP =
         "Jitter tinggi membuat game patah-patah dan suara telepon putus-putus.\n\n" +
         "Packet loss: persen percobaan yang gagal tersambung. Bagus: 0% · Sedang: 1–2% · Lemah: di atas 2%.\n\n" +
         "Diukur dengan sambungan TCP ke host ping setiap 2 detik selama tab Jaringan terbuka (30 percobaan terakhir)."
+
+/** Pilihan host ping cepat di tab Jaringan & Pengaturan. */
+val PING_PRESETS = listOf("1.1.1.1", "8.8.8.8", "9.9.9.9")
+
+/** true bila ping terbaru melonjak drastis (>2× rata-rata dan >80 ms). */
+fun isPingSpike(latest: Long?, avg: Long?): Boolean =
+    latest != null && avg != null && avg > 0L && latest > 80L && latest >= avg * 2L
+
+/** Format kecepatan super ringkas untuk speed meter melayang, mis. "2,4M", "512K", "0K". */
+fun compactSpeed(bytesPerSec: Long): String {
+    if (bytesPerSec < 1000) return "0K"
+    val (v, u) = scaled(bytesPerSec, listOf("B", "K", "M", "G"))
+    val text = if (v < 10) String.format(ID, "%.1f", v) else String.format(ID, "%.0f", v)
+    return "$text$u"
+}
+
+/** Catatan perpindahan band aktif, mis. "4G B3" -> "5G n40 · 4G B3". */
+data class BandChange(val time: Long, val from: String, val to: String) {
+    fun encode() = "$time|$from|$to"
+
+    companion object {
+        fun decode(s: String): BandChange? {
+            val p = s.split("|")
+            if (p.size != 3) return null
+            val t = p[0].toLongOrNull() ?: return null
+            if (p[1].isBlank() || p[2].isBlank()) return null
+            return BandChange(t, p[1], p[2])
+        }
+    }
+}
+
+/** Tambah catatan perpindahan band bila label berbeda dari sebelumnya (terbaru di depan). */
+fun recordBandChange(lastBands: String, newBands: String, log: List<BandChange>, nowMs: Long, keep: Int = 20): List<BandChange> {
+    if (lastBands.isBlank() || newBands.isBlank() || lastBands == newBands) return log
+    return (listOf(BandChange(nowMs, lastBands, newBands)) + log).take(keep)
+}
+
+/** true bila jam [hour] (0–23) berada dalam rentang jam hening [startHour]..[endHour] (mendukung lintas tengah malam). */
+fun isQuietNow(hour: Int, startHour: Int, endHour: Int): Boolean {
+    if (startHour == endHour) return false
+    return if (startHour < endHour) hour in startHour until endHour
+    else hour >= startHour || hour < endHour
+}
+
+/** Format usia singkat dalam bahasa Indonesia, mis. "baru saja", "5 mnt lalu", "2 jam lalu". */
+fun relativeAge(atMs: Long, nowMs: Long): String {
+    if (atMs <= 0L) return "Belum ada data"
+    val diffSec = ((nowMs - atMs) / 1000L).coerceAtLeast(0L)
+    return when {
+        diffSec < 60L -> "baru saja"
+        diffSec < 3600L -> "${diffSec / 60L} mnt lalu"
+        diffSec < 86_400L -> "${diffSec / 3600L} jam lalu"
+        else -> "${diffSec / 86_400L} hari lalu"
+    }
+}
+

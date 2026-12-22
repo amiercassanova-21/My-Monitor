@@ -251,6 +251,35 @@ fun nsaGuess(read: BandRead, locked: Set<BandId>): NsaGuess? {
     return match.singleOrNull()?.let { NsaGuess(it, "cocok dengan sinyal 5G aktif") }
 }
 
+/**
+ * Format band aktif untuk kartu Sinyal & widget, mendukung Carrier Aggregation (4G+ B3+B1).
+ * Null bila belum ada band aktif terbaca.
+ */
+fun formatActiveBands(stats: List<BandStat>): String? {
+    val active = stats.filter { it.active }
+    if (active.isEmpty()) return null
+    val parts = ArrayList<String>()
+    val nr = active.filter { it.band.rat == Rat.G5 }.sortedBy { it.band.num }
+    if (nr.isNotEmpty()) {
+        val label = nr.joinToString("+") { if (it.band.unknown) "band ?" else it.band.name }
+        parts += "5G $label"
+    }
+    val lte = active.filter { it.band.rat == Rat.G4 }.sortedBy { it.band.num }
+    if (lte.isNotEmpty()) {
+        val prefix = if (lte.size > 1) "4G+" else "4G"
+        parts += "$prefix ${lte.joinToString("+") { it.band.name }}"
+    }
+    return parts.joinToString(" · ").ifEmpty { null }
+}
+
+/** true bila paket MediaTek EngineerMode terpasang di HP ini. */
+fun hasMediaTekEngineerMode(ctx: Context): Boolean = try {
+    ctx.packageManager.getPackageInfo("com.mediatek.engineermode", 0)
+    true
+} catch (_: Exception) {
+    false
+}
+
 class BandReader(private val ctx: Context) {
     private val tm = ctx.getSystemService(TelephonyManager::class.java)
 

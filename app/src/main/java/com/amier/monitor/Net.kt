@@ -12,7 +12,10 @@ import android.telephony.CellSignalStrengthTdscdma
 import android.telephony.CellSignalStrengthWcdma
 import android.telephony.TelephonyManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
@@ -49,6 +52,16 @@ data class NetInfo(
     val vpn: Boolean,
 )
 
+/** Label tipe jaringan seluler dari daftar sinyal Android. */
+internal fun cellTypeLabel(nr: CellSignalStrengthNr?, lte: CellSignalStrengthLte?, main: CellSignalStrength?): String? = when {
+    nr != null && lte != null -> "5G NSA"
+    nr != null -> "5G"
+    lte != null -> "4G"
+    main is CellSignalStrengthWcdma || main is CellSignalStrengthTdscdma -> "3G"
+    main is CellSignalStrengthGsm || main is CellSignalStrengthCdma -> "2G"
+    else -> null
+}
+
 class NetReader(ctx: Context) {
     private val tm = ctx.getSystemService(TelephonyManager::class.java)
     private val cm = ctx.getSystemService(ConnectivityManager::class.java)
@@ -64,14 +77,7 @@ class NetReader(ctx: Context) {
         val nr = strengths.filterIsInstance<CellSignalStrengthNr>().firstOrNull()
         val lte = strengths.filterIsInstance<CellSignalStrengthLte>().firstOrNull()
         val main: CellSignalStrength? = nr ?: lte ?: strengths.firstOrNull()
-        val type = when {
-            nr != null && lte != null -> "5G NSA"
-            nr != null -> "5G"
-            lte != null -> "4G"
-            main is CellSignalStrengthWcdma || main is CellSignalStrengthTdscdma -> "3G"
-            main is CellSignalStrengthGsm || main is CellSignalStrengthCdma -> "2G"
-            else -> null
-        }
+        val type = cellTypeLabel(nr, lte, main)
         val detail = ArrayList<Pair<String, String>>()
         if (nr != null) {
             if (valid(nr.ssRsrp)) detail += "SS-RSRP" to "${nr.ssRsrp} dBm"
@@ -216,53 +222,77 @@ object SpeedTest {
     /**
      * Unduh selama ±8 detik; [onProgress] menerima Mbps sementara.
      * Bila satu server menolak, pindah ke server berikutnya; bila data sudah sempat terukur, hasil itu dipakai.
+     * Mendukung beberapa koneksi paralel ([streams]) untuk kecepatan tinggi (>100 Mbps).
      * Melempar IOException berisi alasan bila semua server gagal.
      */
-    suspend fun download(sources: List<String> = DOWNLOAD_SOURCES, onProgress: (Double) -> Unit): Double = withContext(Dispatchers.IO) {
-        val buf = ByteArray(64 * 1024)
-        var total = 0L
-        var idx = 0
-        var lastError = ""
-        var start = System.nanoTime()
-        var last = start
-        while (System.nanoTime() - start < PHASE_NANOS) {
-            coroutineContext.ensureActive()
-            val failure: String? = try {
-                val c = httpConn(sources[idx], 10_000)
-                try {
-                    val code = c.responseCode
-                    if (code != 200) {
-                        "HTTP $code"
-                    } else {
-                        c.inputStream.use { input ->
-                            while (true) {
-                                coroutineContext.ensureActive()
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                total += n
-                                val now = System.nanoTime()
-                                if (now - last > 250_000_000L) { onProgress(mbps(total, now - start)); last = now }
-                                if (now - start > PHASE_NANOS) break
+    suspend fun download(
+        sources: List<String> = DOWNLOAD_SOURCES,
+        streams: Int = 2,
+        onProgress: (Double) -> Unit,
+    ): Double = withContext(Dispatchers.IO) {
+        val workerCount = streams.coerceIn(1, sources.size.coerceAtLeast(1))
+        val total = java.util.concurrent.atomic.AtomicLong(0L)
+        val lastProgress = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
+        val start = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
+        val lastError = java.util.concurrent.atomic.AtomicReference("")
+
+        suspend fun runStream(initialIdx: Int) {
+            val buf = ByteArray(64 * 1024)
+            var idx = initialIdx % sources.size
+            var tried = 0
+            while (System.nanoTime() - start.get() < PHASE_NANOS) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val failure: String? = try {
+                    val c = httpConn(sources[idx], 10_000)
+                    try {
+                        val code = c.responseCode
+                        if (code != 200) {
+                            "HTTP $code"
+                        } else {
+                            c.inputStream.use { input ->
+                                while (true) {
+                                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    val curTotal = total.addAndGet(n.toLong())
+                                    val now = System.nanoTime()
+                                    val prev = lastProgress.get()
+                                    if (now - prev > 250_000_000L && lastProgress.compareAndSet(prev, now)) {
+                                        onProgress(mbps(curTotal, now - start.get()))
+                                    }
+                                    if (now - start.get() > PHASE_NANOS) break
+                                }
                             }
+                            null
                         }
-                        null
+                    } finally {
+                        c.disconnect()
                     }
-                } finally {
-                    c.disconnect()
+                } catch (e: IOException) {
+                    e.message ?: e.javaClass.simpleName
                 }
-            } catch (e: IOException) {
-                e.message ?: e.javaClass.simpleName
-            }
-            if (failure != null) {
-                lastError = failure
-                if (total > 0) break // sudah ada hasil terukur
-                if (idx == sources.lastIndex) throw IOException("Unduh: semua server gagal ($lastError)")
-                idx++
-                start = System.nanoTime() // waktu tunggu server yang menolak tidak ikut dihitung
-                last = start
+                if (failure != null) {
+                    lastError.set(failure)
+                    if (total.get() > 0L) break // sudah ada hasil terukur
+                    tried++
+                    if (tried >= sources.size) break
+                    idx = (idx + 1) % sources.size
+                    if (workerCount == 1) {
+                        val now = System.nanoTime()
+                        start.set(now) // waktu tunggu server yang menolak tidak ikut dihitung
+                        lastProgress.set(now)
+                    }
+                }
             }
         }
-        mbps(total, System.nanoTime() - start)
+
+        coroutineScope {
+            val jobs = (0 until workerCount).map { i -> launch { runStream(i) } }
+            jobs.forEach { it.join() }
+        }
+        val measured = total.get()
+        if (measured <= 0L) throw IOException("Unduh: semua server gagal (${lastError.get().ifBlank { "tidak terhubung" }})")
+        mbps(measured, System.nanoTime() - start.get())
     }
 
     /** Unggah selama ±8 detik (maks. 40 MB) per potongan 2 MB; [onProgress] menerima Mbps sementara. */
@@ -270,6 +300,7 @@ object SpeedTest {
         val buf = ByteArray(64 * 1024)
         var total = 0L
         val start = System.nanoTime()
+        var lastError = ""
         while (System.nanoTime() - start < PHASE_NANOS && total < UP_MAX) {
             coroutineContext.ensureActive()
             val c = httpConn("https://$HOST/__up?bytes=$UP_CHUNK", 15_000)
@@ -281,6 +312,7 @@ object SpeedTest {
                 c.outputStream.use { out ->
                     var left = UP_CHUNK
                     while (left > 0) {
+                        coroutineContext.ensureActive()
                         val n = minOf(left, buf.size)
                         out.write(buf, 0, n)
                         left -= n
@@ -290,10 +322,15 @@ object SpeedTest {
                 if (code != 200) throw IOException("Unggah: HTTP $code")
                 total += UP_CHUNK
                 onProgress(mbps(total, System.nanoTime() - start))
+            } catch (e: IOException) {
+                lastError = e.message ?: e.javaClass.simpleName
+                if (total > 0L) break // pertahankan hasil terukur bila gagal di tengah jalan
+                throw e
             } finally {
                 c.disconnect()
             }
         }
+        if (total <= 0L && lastError.isNotBlank()) throw IOException(lastError)
         mbps(total, System.nanoTime() - start)
     }
 }
@@ -324,18 +361,10 @@ class SimReader(ctx: Context) {
             val nr = strengths.filterIsInstance<CellSignalStrengthNr>().firstOrNull()
             val lte = strengths.filterIsInstance<CellSignalStrengthLte>().firstOrNull()
             val main: CellSignalStrength? = lte ?: nr ?: strengths.firstOrNull()
-            val type = when {
-                nr != null && lte != null -> "5G NSA"
-                nr != null -> "5G"
-                lte != null -> "4G"
-                main is CellSignalStrengthWcdma || main is CellSignalStrengthTdscdma -> "3G"
-                main is CellSignalStrengthGsm || main is CellSignalStrengthCdma -> "2G"
-                else -> null
-            }
             SimInfo(
                 slot = info.simSlotIndex + 1,
                 operator = t.networkOperatorName?.takeIf { it.isNotBlank() } ?: info.carrierName?.toString() ?: "—",
-                type = type,
+                type = cellTypeLabel(nr, lte, main),
                 dbm = main?.dbm?.takeIf { valid(it) && it < 0 },
                 level = main?.level ?: 0,
                 isData = info.subscriptionId == dataSub,

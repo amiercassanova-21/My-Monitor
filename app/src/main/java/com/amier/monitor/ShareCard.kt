@@ -54,17 +54,26 @@ object ShareCard {
         return bmp
     }
 
-    /** Simpan ke cache lalu buka lembar "Bagikan". */
-    fun share(ctx: Context, bmp: Bitmap) {
+    /** Simpan bitmap ke file cache (panggil dari Dispatchers.IO). */
+    fun writeFile(ctx: Context, bmp: Bitmap): android.net.Uri {
         val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
         val file = File(dir, "ringkasan-amier-monitor.png")
         file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
+        return FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
+    }
+
+    /** Buka lembar "Bagikan" dari URI file (panggil dari thread utama). */
+    fun launchShare(ctx: Context, uri: android.net.Uri) {
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         ctx.startActivity(Intent.createChooser(send, "Bagikan ringkasan"))
+    }
+
+    /** Simpan ke cache lalu buka lembar "Bagikan". */
+    fun share(ctx: Context, bmp: Bitmap) {
+        launchShare(ctx, writeFile(ctx, bmp))
     }
 }

@@ -470,11 +470,17 @@ data class SettingsState(
     val pingHost: String,
     val bgAlertOn: Boolean,
     val bgAlertMb: Int,
+    val bgAlertIgnoreCount: Int = 0,
+    val quietOn: Boolean = false,
+    val quietStart: Int = 22,
+    val quietEnd: Int = 6,
     val weeklyOn: Boolean,
     val floatOn: Boolean,
     val floatAllowed: Boolean,
+    val floatCompact: Boolean = false,
+    val floatPing: Boolean = true,
+    val floatAutoHide: Boolean = false,
     val speedTestOn: Boolean,
-    val shareOn: Boolean,
     val publicIpOn: Boolean,
     val speedGraphOn: Boolean,
     val signalLogOn: Boolean,
@@ -493,10 +499,15 @@ sealed interface SettingChange {
     data class PingHost(val host: String) : SettingChange
     data class BgAlert(val on: Boolean) : SettingChange
     data class BgAlertMb(val mb: Int) : SettingChange
+    data class Quiet(val on: Boolean) : SettingChange
+    data class QuietStart(val hour: Int) : SettingChange
+    data class QuietEnd(val hour: Int) : SettingChange
     data class Weekly(val on: Boolean) : SettingChange
     data class Floating(val on: Boolean) : SettingChange
+    data class FloatCompact(val on: Boolean) : SettingChange
+    data class FloatPing(val on: Boolean) : SettingChange
+    data class FloatAutoHide(val on: Boolean) : SettingChange
     data class SpeedTestTab(val on: Boolean) : SettingChange
-    data class ShareOn(val on: Boolean) : SettingChange
     data class PublicIpOn(val on: Boolean) : SettingChange
     data class SpeedGraph(val on: Boolean) : SettingChange
     data class SignalLog(val on: Boolean) : SettingChange
@@ -512,7 +523,9 @@ private fun themeLabel(mode: String) = when (mode) {
 
 private fun gbText(gb: Float): String = if (gb % 1f == 0f) gb.toInt().toString() else gb.toString().replace('.', ',')
 
-private enum class SettingDialog { THEME, CYCLE, QUOTA, PING_HOST, BG_MB }
+private fun hourText(hour: Int): String = String.format(ID_LOCALE, "%02d.00", hour)
+
+private enum class SettingDialog { THEME, CYCLE, QUOTA, PING_HOST, BG_MB, QUIET_START, QUIET_END }
 
 @Composable
 fun SettingsScreen(
@@ -522,6 +535,7 @@ fun SettingsScreen(
     onOpenOverlayPermission: () -> Unit,
     onOpenBattery: () -> Unit,
     onOpenAbout: () -> Unit,
+    onOpenBgWhitelist: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     var dialog by remember { mutableStateOf<SettingDialog?>(null) }
@@ -551,7 +565,24 @@ fun SettingsScreen(
                 SwitchRow("Peringatan aplikasi boros", "Bila aplikasi memakai data besar saat tidak dibuka", state.bgAlertOn) {
                     onChange(SettingChange.BgAlert(it))
                 }
-                if (state.bgAlertOn) ValueRow("Batas aplikasi boros", "${state.bgAlertMb} MB per hari") { dialog = SettingDialog.BG_MB }
+                if (state.bgAlertOn) {
+                    ValueRow("Batas aplikasi boros", "${state.bgAlertMb} MB per hari") { dialog = SettingDialog.BG_MB }
+                    if (onOpenBgWhitelist != null) {
+                        ValueRow(
+                            "Abaikan aplikasi",
+                            if (state.bgAlertIgnoreCount > 0) "${state.bgAlertIgnoreCount} aplikasi" else "Tidak ada",
+                            "Aplikasi yang dipilih tidak memicu peringatan latar belakang",
+                            onOpenBgWhitelist,
+                        )
+                    }
+                }
+                SwitchRow("Jam hening", "Tunda notifikasi peringatan di jam tidur", state.quietOn) {
+                    onChange(SettingChange.Quiet(it))
+                }
+                if (state.quietOn) {
+                    ValueRow("Mulai jam hening", hourText(state.quietStart)) { dialog = SettingDialog.QUIET_START }
+                    ValueRow("Selesai jam hening", hourText(state.quietEnd)) { dialog = SettingDialog.QUIET_END }
+                }
                 SwitchRow("Ringkasan mingguan", "Setiap Minggu pukul 20.00", state.weeklyOn) { onChange(SettingChange.Weekly(it)) }
             }
             Group("Fitur") {
@@ -564,10 +595,18 @@ fun SettingsScreen(
                     onChange(SettingChange.Floating(it))
                     if (it && !state.floatAllowed) onOpenOverlayPermission()
                 }
-                SwitchRow("Tab Tes kecepatan", "Uji unduh, unggah, dan ping", state.speedTestOn) { onChange(SettingChange.SpeedTestTab(it)) }
-                SwitchRow("Tombol bagikan ringkasan", "Gambar pemakaian bulan ini untuk WhatsApp/status", state.shareOn) {
-                    onChange(SettingChange.ShareOn(it))
+                if (state.floatOn) {
+                    SwitchRow("Mode ringkas", "Ukuran teks lebih kecil (mis. 2,4M)", state.floatCompact) {
+                        onChange(SettingChange.FloatCompact(it))
+                    }
+                    SwitchRow("Tampilkan ping", "Tambahkan ping di sebelah kecepatan", state.floatPing) {
+                        onChange(SettingChange.FloatPing(it))
+                    }
+                    SwitchRow("Auto-hide saat idle", "Sembunyi otomatis saat kecepatan 0 KB/s", state.floatAutoHide) {
+                        onChange(SettingChange.FloatAutoHide(it))
+                    }
                 }
+                SwitchRow("Tab Tes kecepatan", "Uji unduh, unggah, dan ping", state.speedTestOn) { onChange(SettingChange.SpeedTestTab(it)) }
                 SwitchRow("IP publik di tab Jaringan", "Menampilkan IP & penyedia internet", state.publicIpOn) { onChange(SettingChange.PublicIpOn(it)) }
                 SwitchRow("Grafik kecepatan live", "Grafik unduh & unggah 60 detik di tab Jaringan", state.speedGraphOn) {
                     onChange(SettingChange.SpeedGraph(it))
@@ -620,6 +659,7 @@ fun SettingsScreen(
             initial = state.pingHost,
             label = "Alamat atau alamat:port (mis. 1.1.1.1)",
             keyboard = KeyboardType.Uri,
+            presets = PING_PRESETS,
             parse = { t -> t.trim().takeIf { parseHostPort(it) != null } },
             onSave = { onChange(SettingChange.PingHost(it)); dialog = null },
             onDismiss = { dialog = null },
@@ -631,6 +671,24 @@ fun SettingsScreen(
             keyboard = KeyboardType.Number,
             parse = { t -> t.toIntOrNull()?.takeIf { it > 0 } },
             onSave = { onChange(SettingChange.BgAlertMb(it)); dialog = null },
+            onDismiss = { dialog = null },
+        )
+        SettingDialog.QUIET_START -> InputDialog(
+            title = "Mulai jam hening",
+            initial = state.quietStart.toString(),
+            label = "Jam (0–23)",
+            keyboard = KeyboardType.Number,
+            parse = { t -> t.toIntOrNull()?.takeIf { it in 0..23 } },
+            onSave = { onChange(SettingChange.QuietStart(it)); dialog = null },
+            onDismiss = { dialog = null },
+        )
+        SettingDialog.QUIET_END -> InputDialog(
+            title = "Selesai jam hening",
+            initial = state.quietEnd.toString(),
+            label = "Jam (0–23)",
+            keyboard = KeyboardType.Number,
+            parse = { t -> t.toIntOrNull()?.takeIf { it in 0..23 } },
+            onSave = { onChange(SettingChange.QuietEnd(it)); dialog = null },
             onDismiss = { dialog = null },
         )
         null -> Unit
@@ -744,6 +802,7 @@ private fun <T> InputDialog(
     parse: (String) -> T?,
     onSave: (T) -> Unit,
     onDismiss: () -> Unit,
+    presets: List<String> = emptyList(),
 ) {
     var text by remember { mutableStateOf(initial) }
     val value = parse(text)
@@ -751,19 +810,111 @@ private fun <T> InputDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it.take(40) },
-                label = { Text(label) },
-                isError = value == null,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = keyboard),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (presets.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        presets.forEach { preset ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (text.trim() == preset) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.clickable { text = preset },
+                            ) {
+                                Text(
+                                    preset,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (text.trim() == preset) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(40) },
+                    label = { Text(label) },
+                    isError = value == null,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         },
         confirmButton = { TextButton(onClick = { value?.let(onSave) }, enabled = value != null) { Text("Simpan") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
     )
+}
+
+/** Layar pilih aplikasi yang diabaikan dari peringatan pemakaian latar belakang. */
+@Composable
+fun WhitelistScreen(
+    apps: List<Pair<String, String>>,
+    ignored: Set<String>,
+    onToggle: (String, Boolean) -> Unit,
+    onBack: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val shown = remember(apps, query) {
+        val q = query.trim()
+        apps.filter { q.isEmpty() || it.second.contains(q, ignoreCase = true) || it.first.contains(q, ignoreCase = true) }
+    }
+    Scaffold(topBar = { BackBar("Abaikan aplikasi", onBack) }) { pad ->
+        Column(
+            Modifier.fillMaxSize().padding(pad).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "Centang aplikasi yang boleh memakai data besar di latar belakang tanpa memicu peringatan.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Cari aplikasi…") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                if (shown.isEmpty()) {
+                    Text(
+                        "Tidak ada aplikasi ditemukan.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 16.dp),
+                    )
+                } else {
+                    AppCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(vertical = 4.dp)) {
+                            shown.forEachIndexed { i, (pkg, label) ->
+                                if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                val checked = pkg in ignored
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onToggle(pkg, !checked) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    androidx.compose.material3.Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { onToggle(pkg, it) },
+                                    )
+                                    Column(Modifier.weight(1f).padding(start = 6.dp)) {
+                                        Text(label, style = MaterialTheme.typography.bodyLarge)
+                                        Text(pkg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // ───────────────────────────── Tentang ─────────────────────────────

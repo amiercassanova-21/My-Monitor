@@ -163,4 +163,21 @@ class BandTest {
             bandModeSteps(listOf(BandId(Rat.G4, 3))),
         )
     }
+
+    @Test fun formatBandAktifDanCA() {
+        fun st(b: BandId, active: Boolean) = BandStat(b, active, -90, 12, 70, 5)
+        assertNull(formatActiveBands(listOf(st(BandId(Rat.G4, 3), false))))
+        assertEquals("4G B3", formatActiveBands(listOf(st(BandId(Rat.G4, 3), true))))
+        assertEquals(
+            "4G+ B1+B3",
+            formatActiveBands(listOf(st(BandId(Rat.G4, 3), true), st(BandId(Rat.G4, 1), true))),
+        )
+        assertEquals(
+            "5G n40 · 4G+ B1+B3",
+            formatActiveBands(
+                listOf(st(BandId(Rat.G4, 3), true), st(BandId(Rat.G4, 1), true), st(BandId(Rat.G5, 40), true)),
+            ),
+        )
+        assertEquals("5G band ? · 4G B3", formatActiveBands(listOf(st(BandId(Rat.G5, 0), true), st(BandId(Rat.G4, 3), true))))
+    }
 }

@@ -82,6 +82,7 @@
             android:label="Amier Monitor · Band aktif">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.amier.monitor.ACTION_REFRESH_BAND_WIDGET" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

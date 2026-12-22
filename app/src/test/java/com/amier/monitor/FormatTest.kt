@@ -150,4 +150,37 @@ class FormatTest {
         assertEquals(Grade.GOOD, jitterGrade(7)); assertEquals(Grade.BAD, jitterGrade(45))
         assertEquals(Grade.GOOD, lossGrade(0)); assertEquals(Grade.MID, lossGrade(2)); assertEquals(Grade.BAD, lossGrade(16))
     }
+
+    @Test fun helperBaru() {
+        assertEquals("0K", compactSpeed(0))
+        assertEquals("512K", compactSpeed(512_000))
+        assertEquals("2,4M", compactSpeed(2_400_000))
+        assertEquals(true, isPingSpike(120L, 30L))
+        assertEquals(false, isPingSpike(60L, 25L))
+        assertEquals(false, isPingSpike(null, 25L))
+
+        val log = recordBandChange("4G B3", "5G n40 · 4G B3", emptyList(), 1_000_000L)
+        assertEquals(1, log.size)
+        assertEquals(log.first(), BandChange.decode(log.first().encode()))
+        assertEquals(log, recordBandChange("5G n40 · 4G B3", "5G n40 · 4G B3", log, 2_000_000L))
+
+        assertEquals(true, isQuietNow(23, 22, 6))
+        assertEquals(true, isQuietNow(3, 22, 6))
+        assertEquals(false, isQuietNow(12, 22, 6))
+        assertEquals(false, isQuietNow(10, 10, 10))
+        assertEquals(true, isQuietNow(14, 13, 15))
+
+        assertEquals("baru saja", relativeAge(10_000L, 40_000L))
+        assertEquals("5 mnt lalu", relativeAge(0L + 1_000L, 301_000L))
+        assertEquals("2 jam lalu", relativeAge(1_000L, 7_201_000L))
+
+        val apps = listOf(
+            AppUsage(1, "YouTube", "com.yt", Usage(100, 900), bg = 50),
+            AppUsage(2, "WhatsApp", "com.wa", Usage(400, 100), bg = 300),
+            AppUsage(3, "Chrome", "com.ch", Usage(0, 500), bg = 0),
+        )
+        assertEquals(listOf("WhatsApp", "YouTube"), filterApps(apps, "", AppFilter.MOBILE).map { it.name })
+        assertEquals(listOf("WhatsApp", "YouTube"), filterApps(apps, "", AppFilter.BG).map { it.name })
+        assertEquals(listOf("Chrome"), filterApps(apps, "chr", AppFilter.ALL).map { it.name })
+    }
 }

@@ -74,6 +74,11 @@ class MonitorService : Service() {
         val float = FloatMeter(this, prefs).also { floatMeter = it }
         val netReader = NetReader(this)
         var snap: Snapshot? = null
+        var lastTitle = ""
+        var lastText = ""
+        var lastSpeedKey: Pair<String, String>? = null
+        var lastIcon: Icon? = null
+        var pingJob: Job? = null
         var tick = 0
         while (scope.isActive) {
             val speed = meter.sample()
@@ -83,17 +88,44 @@ class MonitorService : Service() {
                 snap = s
                 if (prefs.quotaAlertOn) checkQuota(prefs, s)
             }
-            // Ping tiap 5 detik, berjalan terpisah supaya tidak menahan pembaruan kecepatan.
-            if (prefs.pingOn && tick % 5 == 0) scope.launch { ping = tcpPing(prefs.pingHost) }
+            // Ping tiap 5 detik tanpa tumpang tindih supaya hasil tetap berurutan.
+            if (prefs.pingOn && tick % 5 == 0 && pingJob?.isActive != true) {
+                pingJob = scope.launch { ping = tcpPing(prefs.pingHost) }
+            }
             if (!prefs.pingOn) ping = null
-            nm.notify(NOTIF_ID, build(speed, snap, ping))
+
+            val speedKey = speedParts(speed.total)
+            val icon = if (speedKey != lastSpeedKey || lastIcon == null) {
+                speedIcon(speed.total).also {
+                    lastSpeedKey = speedKey
+                    lastIcon = it
+                }
+            } else {
+                lastIcon!!
+            }
+            val title = notifTitle(speed, ping)
+            val text = notifSummary(snap)
+            if (title != lastTitle || text != lastText || tick == 0) {
+                nm.notify(NOTIF_ID, build(title, snap, icon))
+                lastTitle = title
+                lastText = text
+            }
             if (tick % 5 == 0) {
                 UsageWidget.update(this, snap, speed)
                 SpeedWidget.update(this, speed)
             }
             val showFloat = prefs.floatOn
+            val floatCompact = prefs.floatCompact
+            val floatPing = prefs.floatPing
+            val floatAutoHide = prefs.floatAutoHide
+            val curPing = ping
             main.post {
-                if (showFloat) { float.show(); float.update(speed) } else float.hide()
+                if (showFloat) {
+                    float.show()
+                    float.update(speed, curPing, floatCompact, floatPing, floatAutoHide)
+                } else {
+                    float.hide()
+                }
             }
             // Riwayat sinyal: satu sampel tiap menit, dirata-rata per jam.
             if (tick % 60 == 15 && prefs.signalLogOn) {
@@ -113,14 +145,19 @@ class MonitorService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var floatMeter: FloatMeter? = null
 
+    private fun quietActive(prefs: Prefs): Boolean =
+        prefs.quietOn && isQuietNow(LocalDateTime.now().hour, prefs.quietStart, prefs.quietEnd)
+
     /** Peringatan sekali per aplikasi per hari bila pemakaian latar belakangnya melewati batas. */
     private fun checkBackground(prefs: Prefs, reader: UsageReader) {
+        if (quietActive(prefs)) return
         val today = LocalDate.now()
         val limit = prefs.bgAlertMb * 1_000_000L
+        val ignored = prefs.bgAlertIgnore
         val saved = prefs.bgAlerted.split(":", limit = 2)
         val done = if (saved.size == 2 && saved[0] == today.toString()) saved[1].split(",").toMutableSet() else mutableSetOf()
         val heavy = reader.perApp(today, today, backgroundOnly = true)
-            .filter { it.pkg != null && it.usage.total >= limit && it.uid.toString() !in done }
+            .filter { it.pkg != null && it.pkg !in ignored && it.usage.total >= limit && it.uid.toString() !in done }
             .take(5)
         heavy.forEach { a ->
             val n = Notification.Builder(this, CHANNEL_ALERT)
@@ -138,6 +175,7 @@ class MonitorService : Service() {
 
     /** Ringkasan mingguan: Minggu mulai pukul 20.00, sekali per minggu. */
     private fun checkWeekly(prefs: Prefs, reader: UsageReader) {
+        if (quietActive(prefs)) return
         val now = LocalDateTime.now()
         if (now.dayOfWeek != DayOfWeek.SUNDAY || now.hour < 20) return
         val today = now.toLocalDate()
@@ -170,6 +208,7 @@ class MonitorService : Service() {
             prefs.alertedLevel = 0
         }
         val level = alertLevel(snap.cycle.mobile, quota, prefs.alertedLevel) ?: return
+        if (level < 100 && quietActive(prefs)) return
         prefs.alertedLevel = level
         val title = if (level >= 100) "Kuota seluler habis (100%)" else "Kuota seluler terpakai $level%"
         val text = "${formatBytes(snap.cycle.mobile)} dari ${formatBytes(quota)} sejak ${dateShort(snap)}"
@@ -186,10 +225,23 @@ class MonitorService : Service() {
     private fun dateShort(snap: Snapshot) =
         snap.cycleFrom.format(DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("id-ID")))
 
-    private fun build(speed: Speed, snap: Snapshot?, ping: Long? = null): Notification {
-        val title = "↓ ${formatSpeed(speed.down)}   ↑ ${formatSpeed(speed.up)}" + (ping?.let { "   · $it ms" } ?: "")
+    private fun notifTitle(speed: Speed, ping: Long?): String =
+        "↓ ${formatSpeed(speed.down)}   ↑ ${formatSpeed(speed.up)}" + (ping?.let { "   · $it ms" } ?: "")
+
+    private fun notifSummary(snap: Snapshot?): String {
+        if (snap == null) return getString(R.string.notif_no_access)
+        val t = snap.today
+        val c = snap.cycle
+        return "Hari ini · Seluler ${formatBytes(t.mobile)} · WiFi ${formatBytes(t.wifi)}\n" +
+            "Bulan ini (sejak ${dateShort(snap)}) · Seluler ${formatBytes(c.mobile)} · WiFi ${formatBytes(c.wifi)}"
+    }
+
+    private fun build(speed: Speed, snap: Snapshot?, ping: Long? = null): Notification =
+        build(notifTitle(speed, ping), snap, speedIcon(speed.total))
+
+    private fun build(title: String, snap: Snapshot?, icon: Icon): Notification {
         val b = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(speedIcon(speed.total))
+            .setSmallIcon(icon)
             .setContentTitle(title)
             .setContentIntent(openApp(this))
             .setOngoing(true)
@@ -224,6 +276,14 @@ class MonitorService : Service() {
         private const val BOOT_ID = 3
         private const val WEEKLY_ID = 4
         private const val BG_ID_BASE = 1000
+        private val speedTypeface by lazy { Typeface.create("sans-serif-condensed", Typeface.BOLD) }
+        private val speedPaint = ThreadLocal.withInitial {
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                typeface = speedTypeface
+            }
+        }
+        private val speedBounds = ThreadLocal.withInitial { Rect() }
 
         /**
          * Gambar ikon status bar berisi kecepatan: angka di atas (±54% tinggi), satuan KB/MB di bawah (±40%).
@@ -234,13 +294,10 @@ class MonitorService : Service() {
             val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
             val (value, unit) = speedParts(bytesPerSec)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-            }
+            val paint = speedPaint.get()!!
+            val bounds = speedBounds.get()!!
             val gap = size * 0.06f
             val valueH = size * 0.54f
-            val bounds = Rect()
             fun fit(text: String, top: Float, height: Float) {
                 paint.textScaleX = 1f
                 paint.textSize = 100f

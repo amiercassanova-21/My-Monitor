@@ -13,16 +13,22 @@ object UpdateChecker {
     private const val INTERVAL_MS = 6 * 60 * 60 * 1000L
 
     /** Ambil rilis terbaru. Dipanggil dari thread latar; null bila gagal (tanpa internet, dsb.). */
-    fun latest(): Release? = try {
-        val conn = URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection
-        conn.connectTimeout = 10_000
-        conn.readTimeout = 10_000
-        conn.setRequestProperty("Accept", "application/vnd.github+json")
-        val body = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
-        parse(body)
-    } catch (e: Exception) {
-        null
+    fun latest(): Release? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                setRequestProperty("Accept", "application/vnd.github+json")
+            }
+            if (conn.responseCode != 200) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            parse(body)
+        } catch (e: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     fun parse(json: String): Release? {
@@ -51,6 +57,15 @@ object UpdateChecker {
 
 /** Catatan perubahan per versi (terbaru di atas). */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "1.6.0" to listOf(
+        "Grafik kecepatan 60 detik & riwayat sinyal 24 jam kini interaktif (sentuh untuk melihat detail)",
+        "Cari aplikasi & filter cepat (Semua / Seluler / WiFi / Latar belakang) di tab Riwayat",
+        "Log perpindahan band & deteksi 4G+ (Carrier Aggregation), plus tombol refresh di widget Band aktif",
+        "Preset host ping cepat, penanda lonjakan ping, dan sembunyikan/tampilkan IP publik",
+        "Kustomisasi speed meter melayang: mode ringkas, tampilkan ping, & auto-hide saat idle",
+        "Jam hening notifikasi peringatan & daftar abaikan aplikasi boros",
+        "Optimasi layanan, responsivitas UI, tes kecepatan paralel, dan ukuran APK lebih kecil (R8)",
+    ),
     "1.5.0" to listOf(
         "Tes kecepatan mencatat band aktif + perbandingan rata-rata kecepatan per band",
         "Kualitas koneksi: ping, jitter, dan packet loss dengan penilaian & penjelasan",

@@ -51,6 +51,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.LocalDateTime
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.input.pointer.pointerInput
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
 /** Kartu SIM lain: belum ada izin, atau daftar SIM selain SIM data. */
 sealed interface SimView {
     data object NeedPermission : SimView
@@ -76,7 +85,9 @@ fun NetworkScreen(
     onOpenCellular: () -> Unit,
     onOpenBand: (() -> Unit)? = null,
     activeBands: String? = null,
+    lastBandChange: BandChange? = null,
     pingStats: PingStats? = null,
+    onPickPingHost: ((String) -> Unit)? = null,
     sims: SimView? = null,
     onAllowSims: (() -> Unit)? = null,
     speedHistory: List<Speed>? = null,
@@ -100,6 +111,7 @@ fun NetworkScreen(
                 level = info?.cellLevel ?: 0,
                 detail = info?.cellDetail.orEmpty(),
                 bands = activeBands,
+                lastBandChange = lastBandChange,
             )
             when (sims) {
                 null -> {}
@@ -126,6 +138,8 @@ fun NetworkScreen(
                     KeyValue("VPN", if (info?.vpn == true) "Aktif" else "Tidak aktif")
                     if (pingOn) {
                         var pingHelp by remember { mutableStateOf(false) }
+                        val st = pingStats
+                        val spike = isPingSpike(ping, st?.avg)
                         Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Kualitas koneksi", style = MaterialTheme.typography.titleSmall)
                             Icon(
@@ -134,8 +148,34 @@ fun NetworkScreen(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(start = 6.dp).size(18.dp).clickable { pingHelp = true },
                             )
+                            if (spike) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "Lonjakan ping",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFE0A100),
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFFE0A100).copy(alpha = 0.15f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
                         }
-                        val st = pingStats
+                        if (onPickPingHost != null) {
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                PING_PRESETS.forEach { preset ->
+                                    FilterChip(
+                                        selected = pingHost == preset,
+                                        onClick = { onPickPingHost(preset) },
+                                        label = { Text(preset) },
+                                    )
+                                }
+                            }
+                        }
                         LowRow("Ping ke $pingHost", "Waktu bolak-balik data", (st?.avg ?: ping)?.let { "$it ms" }, (st?.avg ?: ping)?.let(::pingGrade))
                         LowRow("Jitter", "Naik-turunnya ping", st?.jitter?.let { "$it ms" }, st?.jitter?.let(::jitterGrade))
                         LowRow(
@@ -160,16 +200,22 @@ fun NetworkScreen(
                         }
                     }
                     if (ip != null) {
+                        var ipHidden by remember { mutableStateOf(false) }
                         HorizontalDivider(Modifier.padding(vertical = 12.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("IP publik", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            if (ip is IpState.Ready) {
+                                TextButton(onClick = { ipHidden = !ipHidden }) {
+                                    Text(if (ipHidden) "Tampilkan" else "Sembunyikan")
+                                }
+                            }
                             IconButton(onClick = onRefreshIp) { Icon(Icons.Filled.Refresh, contentDescription = "Muat ulang IP publik") }
                         }
                         when (ip) {
                             IpState.Loading -> KeyValue("Status", "Memuat…")
                             is IpState.Failed -> KeyValue("Gagal dimuat", ip.reason)
                             is IpState.Ready -> {
-                                KeyValue("Alamat IP", ip.ip.ip)
+                                KeyValue("Alamat IP", if (ipHidden) "•••.•••.•••.•••" else ip.ip.ip)
                                 KeyValue("Penyedia", ip.ip.isp)
                                 KeyValue("Lokasi", ip.ip.place)
                             }
@@ -181,9 +227,9 @@ fun NetworkScreen(
                 AppCard(Modifier.fillMaxWidth().clickable(onClick = onOpenBand)) {
                     Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Lock band", style = MaterialTheme.typography.titleMedium)
+                            Text("Lock band & jaringan", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Lihat band aktif, kualitas tiap band 4G/5G, lalu kunci band terbaik",
+                                "Band aktif, kualitas 4G/5G, lock band & info radio",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -191,18 +237,19 @@ fun NetworkScreen(
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     }
                 }
-            }
-            AppCard(Modifier.fillMaxWidth().clickable(onClick = onOpenCellular)) {
-                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Kunci jaringan", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Info radio & menu jaringan seluler (pilih 4G/5G)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+            } else {
+                AppCard(Modifier.fillMaxWidth().clickable(onClick = onOpenCellular)) {
+                    Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Kunci jaringan", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Info radio & menu jaringan seluler (pilih 4G/5G)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -218,6 +265,7 @@ private fun SignalCard(
     level: Int,
     detail: List<Pair<String, String>>,
     bands: String? = null,
+    lastBandChange: BandChange? = null,
     wifi: Boolean = false,
 ) {
     var help by remember { mutableStateOf(false) }
@@ -248,12 +296,23 @@ private fun SignalCard(
                         Text(
                             "Band aktif: $bands",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 2.dp),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier
+                                .padding(top = 6.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
                 }
                 SignalBars(if (dbm != null) level else -1)
+            }
+            if (lastBandChange != null) {
+                val timeStr = Instant.ofEpochMilli(lastBandChange.time)
+                    .atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("HH.mm", ID_LOCALE))
+                HorizontalDivider(Modifier.padding(top = 12.dp))
+                KeyValue("Perpindahan terakhir", "$timeStr · ${lastBandChange.from} → ${lastBandChange.to}")
             }
             if (detail.isNotEmpty()) {
                 HorizontalDivider(Modifier.padding(vertical = 12.dp))
@@ -363,29 +422,49 @@ private fun HelpText(title: String, body: String) {
     Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
 }
 
-/** Grafik garis kecepatan unduh & unggah 60 detik terakhir. */
+/** Grafik garis kecepatan unduh & unggah 60 detik terakhir (interaktif: ketuk titik untuk rincian). */
 @Composable
 private fun SpeedGraphCard(history: List<Speed>) {
     val down = mobileColor()
     val up = wifiColor()
     val grid = MaterialTheme.colorScheme.outlineVariant
     val max = (history.maxOfOrNull { maxOf(it.down, it.up) } ?: 0L).coerceAtLeast(125_000L) // min. skala 1 Mbps
+    var selected by remember { mutableStateOf<Int?>(null) }
+    val selIdx = selected?.coerceIn(0, (history.size - 1).coerceAtLeast(0))
+    val selSpeed = if (selIdx != null && history.isNotEmpty()) history[selIdx] else null
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Kecepatan 60 detik terakhir", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Text("maks ${formatSpeed(max)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (history.size >= 2) "Sentuh grafik" else "maks ${formatSpeed(max)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (history.size >= 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Spacer(Modifier.height(12.dp))
-            Canvas(Modifier.fillMaxWidth().height(110.dp)) {
+            Canvas(
+                Modifier
+                    .fillMaxWidth()
+                    .height(110.dp)
+                    .pointerInput(history.size) {
+                        if (history.size < 2) return@pointerInput
+                        detectTapGestures { offset ->
+                            val step = size.width / (GRAPH_POINTS - 1f)
+                            val x0 = size.width - (history.size - 1) * step
+                            val idx = ((offset.x - x0) / step).toInt().coerceIn(0, history.lastIndex)
+                            selected = if (selected == idx) null else idx
+                        }
+                    },
+            ) {
                 for (i in 0..3) {
                     val y = size.height * i / 3f
                     drawLine(grid, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
                 }
+                val step = size.width / (GRAPH_POINTS - 1)
+                val x0 = size.width - (history.size - 1) * step
                 fun line(values: List<Long>, color: Color) {
                     if (values.size < 2) return
-                    val step = size.width / (GRAPH_POINTS - 1)
-                    val x0 = size.width - (values.size - 1) * step
                     val path = Path()
                     values.forEachIndexed { i, v ->
                         val x = x0 + i * step
@@ -396,17 +475,54 @@ private fun SpeedGraphCard(history: List<Speed>) {
                 }
                 line(history.map { it.up }, up)
                 line(history.map { it.down }, down)
+                if (selIdx != null && selSpeed != null) {
+                    val sx = x0 + selIdx * step
+                    val sy = size.height - (selSpeed.down.toFloat() / max) * size.height
+                    drawLine(
+                        color = down.copy(alpha = 0.6f),
+                        start = Offset(sx, 0f),
+                        end = Offset(sx, size.height),
+                        strokeWidth = 1.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)),
+                    )
+                    drawCircle(color = down, radius = 4.dp.toPx(), center = Offset(sx, sy))
+                }
             }
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                val last = history.lastOrNull() ?: Speed(0, 0)
-                Legend("Unduh", down, formatSpeed(last.down))
-                Legend("Unggah", up, formatSpeed(last.up))
+            if (selIdx != null && selSpeed != null) {
+                val secAgo = history.lastIndex - selIdx
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (secAgo == 0) "Sekarang" else "$secAgo dtk lalu",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "↓ ${formatSpeed(selSpeed.down)} · ↑ ${formatSpeed(selSpeed.up)}",
+                        style = MaterialTheme.typography.labelSmall.merge(Tnum),
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    val last = history.lastOrNull() ?: Speed(0, 0)
+                    Legend("Unduh", down, formatSpeed(last.down))
+                    Legend("Unggah", up, formatSpeed(last.up))
+                }
             }
         }
     }
 }
 
-/** Riwayat sinyal seluler 24 jam terakhir: satu batang per jam, warna sesuai kualitas. */
+/** Riwayat sinyal seluler 24 jam terakhir: satu batang per jam, interaktif (ketuk untuk rincian). */
 @Composable
 private fun SignalHistoryCard(log: List<SignalHour>, now: LocalDateTime) {
     val hours = (23 downTo 0).map { now.minusHours(it.toLong()) }
@@ -417,28 +533,56 @@ private fun SignalHistoryCard(log: List<SignalHour>, now: LocalDateTime) {
     val bad = MaterialTheme.colorScheme.error
     val empty = MaterialTheme.colorScheme.surfaceVariant
     val known = slots.filterNotNull()
+    var selected by remember { mutableStateOf<Int?>(null) }
+    val selHour = selected?.let { slots.getOrNull(it) }
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
-            Text("Riwayat sinyal 24 jam", style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Riwayat sinyal 24 jam", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                if (selHour != null) {
+                    Text(
+                        "${selHour.hour.takeLast(2)}.00 · ${selHour.avgDbm} dBm",
+                        style = MaterialTheme.typography.labelSmall.merge(Tnum),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
             Spacer(Modifier.height(12.dp))
-            Canvas(Modifier.fillMaxWidth().height(90.dp)) {
+            Canvas(
+                Modifier
+                    .fillMaxWidth()
+                    .height(90.dp)
+                    .pointerInput(slots) {
+                        detectTapGestures { offset ->
+                            val idx = (offset.x / (size.width.toFloat() / slots.size)).toInt().coerceIn(0, slots.lastIndex)
+                            selected = if (selected == idx) null else idx
+                        }
+                    },
+            ) {
                 val slot = size.width / slots.size
                 val bw = slot * 0.7f
                 slots.forEachIndexed { i, h ->
                     val x = i * slot + (slot - bw) / 2
+                    val alpha = if (selected == null || selected == i) 1f else 0.35f
                     if (h == null) {
-                        drawRect(empty, Offset(x, size.height - 3.dp.toPx()), Size(bw, 3.dp.toPx()))
+                        drawRect(empty, Offset(x, size.height - 3.dp.toPx()), Size(bw, 3.dp.toPx()), alpha = alpha)
                     } else {
                         // -125 dBm (sangat lemah) .. -65 dBm (sangat kuat)
                         val f = ((h.avgDbm + 125f) / 60f).coerceIn(0.08f, 1f)
                         val lv = cellLevelOf(h.avgDbm)
                         val color = if (lv >= 3) good else if (lv >= 2) mid else bad
-                        drawRect(color, Offset(x, size.height * (1 - f)), Size(bw, size.height * f))
+                        drawRect(color, Offset(x, size.height * (1 - f)), Size(bw, size.height * f), alpha = alpha)
                     }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(String.format(ID_LOCALE, "%02d.00", hours.first().hour), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Ketuk batang untuk detail", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Sekarang", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (known.isEmpty()) {

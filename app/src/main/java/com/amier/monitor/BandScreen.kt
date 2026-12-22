@@ -49,6 +49,8 @@ data class BandView(
     val nrPresent: Boolean? = null,
     /** Jumlah putaran pembacaan sejak layar dibuka. */
     val rounds: Int = 0,
+    /** true bila menu BandMode MediaTek tersedia di HP ini. */
+    val isMediaTek: Boolean = true,
 )
 
 private val Green = Color(0xFF22A559)
@@ -70,9 +72,14 @@ fun BandScreen(
     onSaveLock: (List<BandId>) -> Unit,
     onClearLock: () -> Unit,
     onBack: () -> Unit,
+    onOpenCellular: (() -> Unit)? = null,
 ) {
-    // Pilihan dimulai dari band yang terakhir dikunci.
+    // Pilihan dimulai dari band yang terakhir dikunci dan ikut tersinkron saat kunci dihapus/diubah.
     val selected = remember { mutableStateListOf<BandId>().apply { addAll(view.locked) } }
+    androidx.compose.runtime.LaunchedEffect(view.locked) {
+        selected.clear()
+        selected.addAll(view.locked)
+    }
     val best = bestPerRat(view.stats)
     val showAll = remember { mutableStateListOf<Rat>() }
     Scaffold(topBar = { BackBar("Lock band", onBack) }) { pad ->
@@ -168,9 +175,25 @@ fun BandScreen(
                 sim = view.sim,
                 selected = selected,
                 canSave = view.permission,
+                isMediaTek = view.isMediaTek,
                 onSave = { onSaveLock(selected.toList()) },
                 onOpenBandMode = { onOpenBandMode(selected.toList()) },
+                onOpenCellular = onOpenCellular,
             )
+            if (onOpenCellular != null) {
+                AppCard(Modifier.fillMaxWidth().clickable(onClick = onOpenCellular)) {
+                    Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Kunci jaringan (Info radio)", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Buka menu tersembunyi *#*#4636#*#* untuk memilih 4G only / 5G only",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
             TipsCard()
             Spacer(Modifier.height(8.dp))
         }
@@ -392,12 +415,29 @@ private fun StepsCard(
     sim: String?,
     selected: List<BandId>,
     canSave: Boolean,
+    isMediaTek: Boolean,
     onSave: () -> Unit,
     onOpenBandMode: () -> Unit,
+    onOpenCellular: (() -> Unit)?,
 ) {
     val steps = bandModeSteps(selected)
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
+            if (!isMediaTek) {
+                Text("Kunci band tidak tersedia di perangkat ini", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Menu BandMode hanya tersedia di HP berchipset MediaTek. Kamu tetap bisa memantau kualitas band di atas dan mengunci 4G/5G lewat menu Info radio (*#*#4636#*#*).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                if (onOpenCellular != null) {
+                    Button(onClick = onOpenCellular, modifier = Modifier.padding(top = 14.dp).fillMaxWidth()) {
+                        Text("Buka Info radio")
+                    }
+                }
+                return@Column
+            }
             Text("Kunci di menu BandMode", style = MaterialTheme.typography.titleMedium)
             val simText = sim ?: "SIM yang dipakai data"
             val lines = if (steps.isEmpty()) {

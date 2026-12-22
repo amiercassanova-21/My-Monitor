@@ -18,6 +18,8 @@ import android.widget.TextView
 class FloatMeter(private val ctx: Context, private val prefs: Prefs) {
     private val wm = ctx.getSystemService(WindowManager::class.java)
     private var view: TextView? = null
+    private var idleTicks = 0
+    private var dragging = false
 
     fun canShow() = Settings.canDrawOverlays(ctx)
 
@@ -57,30 +59,51 @@ class FloatMeter(private val ctx: Context, private val prefs: Prefs) {
         var startY = 0
         tv.setOnTouchListener { v, e ->
             when (e.action) {
-                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y }
+                MotionEvent.ACTION_DOWN -> { dragging = true; downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y }
                 MotionEvent.ACTION_MOVE -> {
                     lp.x = startX + (e.rawX - downX).toInt()
                     lp.y = startY + (e.rawY - downY).toInt()
                     wm.updateViewLayout(v, lp)
                 }
-                MotionEvent.ACTION_UP -> { prefs.floatX = lp.x; prefs.floatY = lp.y }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    prefs.floatX = lp.x
+                    prefs.floatY = lp.y
+                }
             }
             true
         }
         try {
             wm.addView(tv, lp)
             view = tv
+            idleTicks = 0
         } catch (e: Exception) {
             // Izin dicabut di tengah jalan.
         }
     }
 
-    fun update(speed: Speed) {
-        view?.text = "↓ ${formatSpeed(speed.down)}  ↑ ${formatSpeed(speed.up)}"
+    fun update(speed: Speed, ping: Long? = null, compact: Boolean = false, showPing: Boolean = false, autoHide: Boolean = false) {
+        val tv = view ?: return
+        val speedText = if (compact) {
+            "↓ ${compactSpeed(speed.down)} ↑ ${compactSpeed(speed.up)}"
+        } else {
+            "↓ ${formatSpeed(speed.down)}  ↑ ${formatSpeed(speed.up)}"
+        }
+        val pingSuffix = if (showPing && ping != null) " · $ping ms" else ""
+        tv.textSize = if (compact) 11f else 12f
+        tv.text = speedText + pingSuffix
+
+        if (speed.total < 1000L && !dragging) idleTicks++ else idleTicks = 0
+        val shouldHide = autoHide && idleTicks >= 3
+        val targetAlpha = if (shouldHide) 0f else 1f
+        if (tv.alpha != targetAlpha) {
+            tv.animate().alpha(targetAlpha).setDuration(200).start()
+        }
     }
 
     fun hide() {
         view?.let { try { wm.removeView(it) } catch (e: Exception) { } }
         view = null
+        idleTicks = 0
     }
 }

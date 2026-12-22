@@ -56,10 +56,10 @@ class ScreensTest {
     }
 
     private val apps = listOf(
-        AppUsage(10100, "YouTube", null, Usage(3 * gb, 12 * gb)),
-        AppUsage(10101, "WhatsApp", null, Usage(1 * gb, 2 * gb)),
-        AppUsage(1000, "Sistem Android", null, Usage(200_000_000, 900_000_000)),
-        AppUsage(10102, "Chrome", null, Usage(150_000_000, 700_000_000)),
+        AppUsage(10100, "YouTube", null, Usage(3 * gb, 12 * gb), bg = 800_000_000),
+        AppUsage(10101, "WhatsApp", null, Usage(1 * gb, 2 * gb), bg = 1_500_000_000),
+        AppUsage(1000, "Sistem Android", null, Usage(200_000_000, 900_000_000), bg = 400_000_000),
+        AppUsage(10102, "Chrome", null, Usage(150_000_000, 700_000_000), bg = 0),
     )
 
     private fun shot(name: String) {
@@ -132,6 +132,7 @@ class ScreensTest {
         shot("3-riwayat-per-tanggal")
         rule.onNodeWithText("Per aplikasi").performClick()
         rule.onNodeWithText("YouTube").assertIsDisplayed()
+        rule.onNodeWithText("Latar belakang").assertExists()
         shot("4-riwayat-per-aplikasi")
     }
 
@@ -141,13 +142,13 @@ class ScreensTest {
             themeMode = Prefs.THEME_DARK, cycleDay = 1, quotaGb = 100f, quotaAlertOn = true,
             pingOn = true, pingHost = "1.1.1.1", bgAlertOn = true, bgAlertMb = 500, weeklyOn = true,
             floatOn = false, floatAllowed = false, speedTestOn = true, speedGraphOn = true, signalLogOn = true,
-            shareOn = true, publicIpOn = true, batteryFree = false,
+            publicIpOn = true, batteryFree = false,
         )
         rule.setContent {
             AppTheme(true) {
                 SettingsScreen(
                     state = state, onChange = { changes += it }, onOpenCellular = {}, onOpenOverlayPermission = {},
-                    onOpenBattery = {}, onOpenAbout = {}, onBack = {},
+                    onOpenBattery = {}, onOpenAbout = {}, onOpenBgWhitelist = {}, onBack = {},
                 )
             }
         }
@@ -176,7 +177,9 @@ class ScreensTest {
                     ip = IpState.Ready(PublicIp("203.0.113.7", "PT XL Axiata", "Jakarta, Indonesia")),
                     onRefreshIp = {}, onOpenCellular = {}, onOpenBand = {},
                     activeBands = "5G n40 · 4G B3",
+                    lastBandChange = BandChange(1_766_070_000_000, "4G B3", "5G n40 · 4G B3"),
                     pingStats = pingStats(listOf(30L, 34L, null, 28L, 41L, 33L)),
+                    onPickPingHost = {},
                     sims = SimView.Ready(listOf(SimInfo(2, "Telkomsel", "4G", -88, 3, false))),
                     speedHistory = (0 until 60).map { Speed(((kotlin.math.sin(it / 6.0) + 1.3) * 900_000).toLong(), ((kotlin.math.cos(it / 5.0) + 1.2) * 150_000).toLong()) },
                     signalLog = (0 until 20).map { h ->
@@ -195,8 +198,12 @@ class ScreensTest {
         rule.onNodeWithText("Riwayat sinyal 24 jam").assertExists()
         rule.onNodeWithText("Band aktif: 5G n40 · 4G B3").assertIsDisplayed()
         rule.onNodeWithText("Kekuatan sinyal dari menara").assertExists()
+        rule.onNodeWithText("Perpindahan terakhir").assertExists()
+        rule.onNodeWithText("Sembunyikan").performScrollTo().performClick()
+        rule.onNodeWithText("•••.•••.•••.•••").assertExists()
+        rule.onNodeWithText("Tampilkan").performClick()
         shot("8-jaringan")
-        rule.onAllNodesWithContentDescription("Arti angka sinyal")[0].performClick()
+        rule.onAllNodesWithContentDescription("Arti angka sinyal")[0].performScrollTo().performClick()
         rule.onNodeWithText("Kenapa angkanya minus?").assertExists()
         rule.waitForIdle()
         try {
