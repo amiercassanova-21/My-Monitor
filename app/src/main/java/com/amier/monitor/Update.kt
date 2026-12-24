@@ -57,6 +57,10 @@ object UpdateChecker {
 
 /** Catatan perubahan per versi (terbaru di atas). */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "1.6.1" to listOf(
+        "Notifikasi kecepatan selalu di urutan atas, tidak lagi bertukar posisi dengan notifikasi lain",
+        "Sakelar \"Notifikasi selalu di atas\" di Pengaturan → Notifikasi",
+    ),
     "1.6.0" to listOf(
         "Grafik kecepatan 60 detik & riwayat sinyal 24 jam kini interaktif (sentuh untuk melihat detail)",
         "Cari aplikasi & filter cepat (Semua / Seluler / WiFi / Latar belakang) di tab Riwayat",

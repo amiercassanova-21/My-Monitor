@@ -157,8 +157,9 @@ class ScreensTest {
         // Sakelar notifikasi & kecepatan di status bar sudah dihapus (selalu aktif).
         rule.onAllNodesWithText("Notifikasi & kecepatan di status bar").assertCountEquals(0)
         shot("5-pengaturan")
-        rule.onNodeWithText("Ping live").performClick()
-        assertEquals(listOf<SettingChange>(SettingChange.Ping(false)), changes)
+        rule.onNodeWithText("Notifikasi selalu di atas").performScrollTo().performClick()
+        rule.onNodeWithText("Ping live").performScrollTo().performClick()
+        assertEquals(listOf(SettingChange.NotifTop(false), SettingChange.Ping(false)), changes)
         rule.onNodeWithText("Mode warna").performClick()
         rule.onNodeWithText("Terang").assertIsDisplayed()
         shot("5b-pengaturan-dialog")

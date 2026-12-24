@@ -485,6 +485,7 @@ data class SettingsState(
     val speedGraphOn: Boolean,
     val signalLogOn: Boolean,
     val bandOn: Boolean = true,
+    val notifTopOn: Boolean = true,
     val simsOn: Boolean = true,
     val batteryFree: Boolean,
 )
@@ -512,6 +513,7 @@ sealed interface SettingChange {
     data class SpeedGraph(val on: Boolean) : SettingChange
     data class SignalLog(val on: Boolean) : SettingChange
     data class BandLock(val on: Boolean) : SettingChange
+    data class NotifTop(val on: Boolean) : SettingChange
     data class Sims(val on: Boolean) : SettingChange
 }
 
@@ -560,6 +562,11 @@ fun SettingsScreen(
                 }
             }
             Group("Notifikasi") {
+                SwitchRow(
+                    "Notifikasi selalu di atas",
+                    "Notifikasi kecepatan tetap di urutan atas, tidak bertukar dengan notifikasi lain (tanpa suara)",
+                    state.notifTopOn,
+                ) { onChange(SettingChange.NotifTop(it)) }
                 SwitchRow("Ping live", "Tampilkan ping (ms) di notifikasi & tab Jaringan", state.pingOn) { onChange(SettingChange.Ping(it)) }
                 if (state.pingOn) ValueRow("Server ping", state.pingHost) { dialog = SettingDialog.PING_HOST }
                 SwitchRow("Peringatan aplikasi boros", "Bila aplikasi memakai data besar saat tidak dibuka", state.bgAlertOn) {

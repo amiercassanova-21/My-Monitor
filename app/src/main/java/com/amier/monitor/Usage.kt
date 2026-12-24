@@ -279,6 +279,9 @@ class Prefs(ctx: Context) {
     var signalLogOn: Boolean get() = bool("signal_log_on", true); set(v) = setBool("signal_log_on", v)
     var bandOn: Boolean get() = bool("band_on", true); set(v) = setBool("band_on", v)
 
+    /** Notifikasi kecepatan selalu di urutan atas (kanal prioritas Default tanpa suara + notifikasi berwarna). */
+    var notifTopOn: Boolean get() = bool("notif_top_on", true); set(v) = setBool("notif_top_on", v)
+
     /** Pilihan band terakhir yang dikunci user, mis. "4:3,5:1" (lihat encodeBands). */
     var lockedBands: String
         get() = sp.getString("locked_bands", "") ?: ""

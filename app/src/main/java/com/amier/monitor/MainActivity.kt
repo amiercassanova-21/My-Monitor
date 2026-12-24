@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
         speedGraphOn = prefs.speedGraphOn,
         signalLogOn = prefs.signalLogOn,
         bandOn = prefs.bandOn,
+        notifTopOn = prefs.notifTopOn,
         simsOn = prefs.simsOn,
         batteryFree = state.batteryFree,
     )
@@ -424,6 +425,7 @@ class MainActivity : ComponentActivity() {
             is SettingChange.SpeedGraph -> prefs.speedGraphOn = c.on
             is SettingChange.SignalLog -> { prefs.signalLogOn = c.on; state.signalLog = prefs.signalLog }
             is SettingChange.BandLock -> prefs.bandOn = c.on
+            is SettingChange.NotifTop -> prefs.notifTopOn = c.on
             is SettingChange.Sims -> { prefs.simsOn = c.on; if (!c.on) state.sims = null }
         }
         state.settings = readSettings()

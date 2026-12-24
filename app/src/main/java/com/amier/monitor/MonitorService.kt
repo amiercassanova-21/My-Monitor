@@ -240,7 +240,10 @@ class MonitorService : Service() {
         build(notifTitle(speed, ping), snap, speedIcon(speed.total))
 
     private fun build(title: String, snap: Snapshot?, icon: Icon): Notification {
-        val b = Notification.Builder(this, CHANNEL)
+        // "Selalu di atas": kanal prioritas Default (tanpa suara/getar) berada di atas notifikasi prioritas Rendah,
+        // dan notifikasi layanan berwarna (colorized) diurutkan Android di atas notifikasi biasa.
+        val top = Prefs(this).notifTopOn
+        val b = Notification.Builder(this, if (top) CHANNEL_TOP else CHANNEL)
             .setSmallIcon(icon)
             .setContentTitle(title)
             .setContentIntent(openApp(this))
@@ -250,6 +253,7 @@ class MonitorService : Service() {
             .setCategory(Notification.CATEGORY_SERVICE)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
         if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        if (top) b.setColorized(true).setColor(Color.BLACK)
         if (snap == null) {
             b.setContentText(getString(R.string.notif_no_access))
         } else {
@@ -271,6 +275,7 @@ class MonitorService : Service() {
     companion object {
         const val CHANNEL = "monitor"
         const val CHANNEL_ALERT = "peringatan"
+        const val CHANNEL_TOP = "monitor_atas"
         private const val NOTIF_ID = 1
         private const val ALERT_ID = 2
         private const val BOOT_ID = 3
@@ -327,7 +332,12 @@ class MonitorService : Service() {
             ch.setShowBadge(false)
             val alert = NotificationChannel(CHANNEL_ALERT, "Peringatan kuota", NotificationManager.IMPORTANCE_HIGH)
             alert.description = "Pemberitahuan saat pemakaian seluler mendekati atau melewati kuota paket"
-            nm.createNotificationChannels(listOf(ch, alert))
+            val top = NotificationChannel(CHANNEL_TOP, "Kecepatan (selalu di atas)", NotificationManager.IMPORTANCE_DEFAULT)
+            top.description = "Notifikasi kecepatan yang tetap di urutan atas. Tanpa suara dan getar."
+            top.setSound(null, null)
+            top.enableVibration(false)
+            top.setShowBadge(false)
+            nm.createNotificationChannels(listOf(ch, alert, top))
         }
 
         fun openApp(ctx: Context): PendingIntent = PendingIntent.getActivity(
