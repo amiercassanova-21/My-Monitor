@@ -105,6 +105,41 @@ class UsageReader(private val ctx: Context) {
         }.filter { it.usage.total > 0 }.sortedByDescending { it.usage.total }
     }
 
+    /** Pemakaian per hari untuk satu aplikasi (UID), dari [from] sampai [to] (inklusif). Dipanggil dari thread latar. */
+    @Suppress("DEPRECATION")
+    fun dailyForApp(uid: Int, from: LocalDate, to: LocalDate): List<DayUsage> {
+        val zone = ZoneId.systemDefault()
+        val now = System.currentTimeMillis()
+        val days = ArrayList<DayUsage>()
+        fun sumType(type: Int, start: Long, end: Long): Long = try {
+            val stats = nsm.querySummary(type, null, start, end) ?: return 0L
+            try {
+                var sum = 0L
+                val b = NetworkStats.Bucket()
+                while (stats.hasNextBucket()) {
+                    stats.getNextBucket(b)
+                    if (b.uid == uid) sum += b.rxBytes + b.txBytes
+                }
+                sum
+            } finally {
+                stats.close()
+            }
+        } catch (_: Exception) {
+            0L
+        }
+        var d = from
+        while (!d.isAfter(to)) {
+            val start = d.atStartOfDay(zone).toInstant().toEpochMilli()
+            val end = minOf(d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), now)
+            val u = if (start < end) {
+                Usage(sumType(ConnectivityManager.TYPE_MOBILE, start, end), sumType(ConnectivityManager.TYPE_WIFI, start, end))
+            } else Usage(0, 0)
+            days += DayUsage(d, u)
+            d = d.plusDays(1)
+        }
+        return days
+    }
+
     @Suppress("DEPRECATION")
     private fun appName(uid: Int): Pair<String, String?> {
         when (uid) {
@@ -324,6 +359,75 @@ class Prefs(ctx: Context) {
     var lastUpdateCheck: Long
         get() = sp.getLong("last_update_check", 0L)
         set(v) = sp.edit().putLong("last_update_check", v).apply()
+
+    /** Ekspor seluruh setelan & log ke JSON (untuk cadangan lokal). */
+    fun exportBackup(): String {
+        val o = org.json.JSONObject()
+        o.put("version", 1)
+        o.put("cycle_day", cycleDay)
+        o.put("theme", themeMode)
+        o.put("quota_gb", quotaGb.toDouble())
+        o.put("quota_alert_on", quotaAlertOn)
+        o.put("ping_on", pingOn)
+        o.put("ping_host", pingHost)
+        o.put("float_on", floatOn)
+        o.put("float_compact", floatCompact)
+        o.put("float_ping", floatPing)
+        o.put("float_autohide", floatAutoHide)
+        o.put("speedtest_on", speedTestOn)
+        o.put("share_on", shareOn)
+        o.put("public_ip_on", publicIpOn)
+        o.put("bg_alert_on", bgAlertOn)
+        o.put("bg_alert_mb", bgAlertMb)
+        o.put("bg_alert_ignore", org.json.JSONArray(bgAlertIgnore.toList()))
+        o.put("quiet_on", quietOn)
+        o.put("quiet_start", quietStart)
+        o.put("quiet_end", quietEnd)
+        o.put("weekly_on", weeklyOn)
+        o.put("speed_graph_on", speedGraphOn)
+        o.put("signal_log_on", signalLogOn)
+        o.put("band_on", bandOn)
+        o.put("notif_top_on", notifTopOn)
+        o.put("sims_on", simsOn)
+        o.put("locked_bands", lockedBands)
+        o.put("locked_at", lockedAt)
+        o.put("band_log", sp.getString("band_log", "") ?: "")
+        o.put("signal_log", sp.getString("signal_log", "") ?: "")
+        o.put("speed_tests", sp.getString("speed_tests", "") ?: "")
+        return o.toString(2)
+    }
+
+    /** Pulihkan setelan & log dari JSON hasil [exportBackup]. */
+    fun importBackup(json: String): Boolean = try {
+        val o = org.json.JSONObject(json)
+        val e = sp.edit()
+        if (o.has("cycle_day")) e.putInt("cycle_day", o.optInt("cycle_day", 1).coerceIn(1, 31))
+        if (o.has("theme")) e.putString("theme", o.optString("theme", THEME_SYSTEM))
+        if (o.has("quota_gb")) e.putFloat("quota_gb", o.optDouble("quota_gb", 0.0).toFloat().coerceAtLeast(0f))
+        listOf(
+            "quota_alert_on", "ping_on", "float_on", "float_compact", "float_ping", "float_autohide",
+            "speedtest_on", "share_on", "public_ip_on", "bg_alert_on", "quiet_on", "weekly_on",
+            "speed_graph_on", "signal_log_on", "band_on", "notif_top_on", "sims_on",
+        ).forEach { k -> if (o.has(k)) e.putBoolean(k, o.optBoolean(k)) }
+        if (o.has("ping_host")) e.putString("ping_host", o.optString("ping_host").trim().ifEmpty { DEFAULT_PING_HOST })
+        if (o.has("bg_alert_mb")) e.putInt("bg_alert_mb", o.optInt("bg_alert_mb", 500).coerceAtLeast(1))
+        if (o.has("bg_alert_ignore")) {
+            val arr = o.optJSONArray("bg_alert_ignore")
+            val pkgs = if (arr != null) (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() } else emptyList()
+            e.putString("bg_alert_ignore", pkgs.sorted().joinToString(","))
+        }
+        if (o.has("quiet_start")) e.putInt("quiet_start", o.optInt("quiet_start", 22).coerceIn(0, 23))
+        if (o.has("quiet_end")) e.putInt("quiet_end", o.optInt("quiet_end", 6).coerceIn(0, 23))
+        if (o.has("locked_bands")) e.putString("locked_bands", o.optString("locked_bands", ""))
+        if (o.has("locked_at")) e.putLong("locked_at", o.optLong("locked_at", 0L))
+        if (o.has("band_log")) e.putString("band_log", o.optString("band_log", ""))
+        if (o.has("signal_log")) e.putString("signal_log", o.optString("signal_log", ""))
+        if (o.has("speed_tests")) e.putString("speed_tests", o.optString("speed_tests", ""))
+        e.apply()
+        true
+    } catch (_: Exception) {
+        false
+    }
 
     companion object {
         const val THEME_SYSTEM = "sistem"

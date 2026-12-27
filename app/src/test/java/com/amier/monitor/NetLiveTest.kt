@@ -15,6 +15,7 @@ import java.io.File
 @Config(sdk = [34])
 class NetLiveTest {
     @Test fun serverSungguhan() = runBlocking {
+        org.junit.Assume.assumeTrue("RUN_LIVE_TESTS=true untuk menjalankan tes server sungguhan", System.getenv("RUN_LIVE_TESTS") == "true")
         val out = StringBuilder()
         fun line(name: String, block: suspend () -> Any?) {
             val r = runCatching { runBlocking { block() } }

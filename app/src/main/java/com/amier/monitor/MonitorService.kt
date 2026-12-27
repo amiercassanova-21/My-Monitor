@@ -47,10 +47,32 @@ class MonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         nm = getSystemService(NotificationManager::class.java)
+        pm = getSystemService(android.os.PowerManager::class.java)
+        screenOn = pm.isInteractive
         createChannels(this)
+        val filter = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            screenReceiver,
+            filter,
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_IGNORE_BG_APP) {
+            val pkg = intent.getStringExtra(EXTRA_PKG)
+            val nid = intent.getIntExtra(EXTRA_NOTIF_ID, -1)
+            if (!pkg.isNullOrBlank()) {
+                val prefs = Prefs(this)
+                prefs.bgAlertIgnore = prefs.bgAlertIgnore + pkg
+            }
+            if (nid > 0) nm.cancel(nid)
+            return START_STICKY
+        }
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         val initNotif = if (loop?.isActive == true && lastTitleCache.isNotEmpty()) {
             build(lastTitleCache, lastSnapCache, lastIconCache ?: speedIcon(0L))
@@ -65,6 +87,7 @@ class MonitorService : Service() {
     }
 
     override fun onDestroy() {
+        try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
         main.removeCallbacksAndMessages(null)
         floatMeter?.let { f -> main.post { f.hide() } }
         running = false
@@ -87,18 +110,62 @@ class MonitorService : Service() {
         var lastIcon: Icon? = null
         var lastFloatOn = false
         var pingJob: Job? = null
-        var tick = 0
+        var lastUsageAt = 0L
+        var lastPingAt = 0L
+        var lastWidgetAt = 0L
+        var lastSignalAt = 0L
+        var lastBgAt = 0L
+        var lastWeeklyAt = 0L
+        var first = true
         while (scope.isActive) {
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            val isOn = screenOn
+            if (!isOn) {
+                if (lastFloatOn) {
+                    main.post { float.hide() }
+                    lastFloatOn = false
+                }
+                // Saat layar mati, cukup jalankan pengecekan latar berkala untuk hemat baterai.
+                if (nowMs - lastSignalAt >= 60_000L && prefs.signalLogOn) {
+                    netReader.read().cellDbm?.let { dbm ->
+                        prefs.signalLog = addSignalSample(prefs.signalLog, hourKey(LocalDateTime.now()), dbm)
+                    }
+                    lastSignalAt = nowMs
+                }
+                if (nowMs - lastUsageAt >= 300_000L && reader.hasAccess()) {
+                    val s = reader.read(prefs.cycleDay)
+                    snap = s
+                    lastSnapCache = s
+                    if (prefs.quotaAlertOn) checkQuota(prefs, s)
+                    lastUsageAt = nowMs
+                }
+                if (nowMs - lastBgAt >= 1_800_000L && prefs.bgAlertOn && reader.hasAccess()) {
+                    checkBackground(prefs, reader)
+                    lastBgAt = nowMs
+                }
+                if (nowMs - lastWeeklyAt >= 60_000L && prefs.weeklyOn && reader.hasAccess()) {
+                    checkWeekly(prefs, reader)
+                    lastWeeklyAt = nowMs
+                }
+                screenWake.compareAndSet(true, false)
+                kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    while (!screenOn && scope.isActive) delay(500)
+                }
+                continue
+            }
+
             val speed = meter.sample()
             // Query NetworkStatsManager cukup tiap 30 detik (lebih berat daripada TrafficStats).
-            if (tick % 30 == 0 && reader.hasAccess()) {
+            if ((first || nowMs - lastUsageAt >= 30_000L) && reader.hasAccess()) {
                 val s = reader.read(prefs.cycleDay)
                 snap = s
                 lastSnapCache = s
                 if (prefs.quotaAlertOn) checkQuota(prefs, s)
+                lastUsageAt = nowMs
             }
             // Ping tiap 5 detik tanpa tumpang tindih supaya hasil tetap berurutan.
-            if (prefs.pingOn && tick % 5 == 0 && pingJob?.isActive != true) {
+            if (prefs.pingOn && (first || nowMs - lastPingAt >= 5_000L) && pingJob?.isActive != true) {
+                lastPingAt = nowMs
                 pingJob = scope.launch { ping = tcpPing(prefs.pingHost) }
             }
             if (!prefs.pingOn) ping = null
@@ -117,7 +184,7 @@ class MonitorService : Service() {
             val text = notifSummary(snap)
             val notifTop = prefs.notifTopOn
             val channelChanged = lastNotifTop != null && lastNotifTop != notifTop
-            if (channelChanged || title != lastTitle || text != lastText || tick == 0) {
+            if (channelChanged || title != lastTitle || text != lastText || first) {
                 if (channelChanged) nm.cancel(NOTIF_ID)
                 nm.notify(NOTIF_ID, build(title, snap, icon, notifTop))
                 lastTitle = title
@@ -125,9 +192,10 @@ class MonitorService : Service() {
                 lastText = text
                 lastNotifTop = notifTop
             }
-            if (tick % 5 == 0) {
+            if (first || nowMs - lastWidgetAt >= 5_000L) {
                 UsageWidget.update(this, snap, speed)
                 SpeedWidget.update(this, speed)
+                lastWidgetAt = nowMs
             }
             val showFloat = prefs.floatOn
             if (showFloat || lastFloatOn) {
@@ -146,15 +214,23 @@ class MonitorService : Service() {
                 lastFloatOn = showFloat
             }
             // Riwayat sinyal: satu sampel tiap menit, dirata-rata per jam.
-            if (tick % 60 == 15 && prefs.signalLogOn) {
+            if (nowMs - lastSignalAt >= 60_000L && prefs.signalLogOn) {
                 netReader.read().cellDbm?.let { dbm ->
                     prefs.signalLog = addSignalSample(prefs.signalLog, hourKey(LocalDateTime.now()), dbm)
                 }
+                lastSignalAt = nowMs
             }
             // Peringatan aplikasi boros tiap 30 menit; ringkasan mingguan dicek tiap menit.
-            if (tick % 1800 == 60 && prefs.bgAlertOn && reader.hasAccess()) checkBackground(prefs, reader)
-            if (tick % 60 == 30 && prefs.weeklyOn && reader.hasAccess()) checkWeekly(prefs, reader)
-            tick++
+            if (lastBgAt == 0L) lastBgAt = nowMs - 1_740_000L // cek pertama ±60 detik setelah mulai
+            if (nowMs - lastBgAt >= 1_800_000L && prefs.bgAlertOn && reader.hasAccess()) {
+                checkBackground(prefs, reader)
+                lastBgAt = nowMs
+            }
+            if (nowMs - lastWeeklyAt >= 60_000L && prefs.weeklyOn && reader.hasAccess()) {
+                checkWeekly(prefs, reader)
+                lastWeeklyAt = nowMs
+            }
+            first = false
             delay(1000)
         }
     }
@@ -163,8 +239,22 @@ class MonitorService : Service() {
     @Volatile private var lastSnapCache: Snapshot? = null
     @Volatile private var lastTitleCache: String = ""
     @Volatile private var lastIconCache: Icon? = null
+    @Volatile private var screenOn = true
+    private val screenWake = java.util.concurrent.atomic.AtomicBoolean(false)
+    private lateinit var pm: android.os.PowerManager
     private val main = Handler(Looper.getMainLooper())
     private var floatMeter: FloatMeter? = null
+    private val screenReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> screenOn = false
+                Intent.ACTION_SCREEN_ON -> {
+                    screenOn = true
+                    screenWake.set(true)
+                }
+            }
+        }
+    }
 
     private fun quietActive(prefs: Prefs): Boolean =
         prefs.quietOn && isQuietNow(LocalDateTime.now().hour, prefs.quietStart, prefs.quietEnd)
@@ -183,14 +273,27 @@ class MonitorService : Service() {
             .filter { it.pkg != null && it.pkg !in ignored && it.usage.total >= limit && it.uid.toString() !in done }
             .take(5)
         heavy.forEach { a ->
+            val nid = BG_ID_BASE + a.uid
+            val ignoreIntent = Intent(this, MonitorService::class.java).apply {
+                action = ACTION_IGNORE_BG_APP
+                putExtra(EXTRA_PKG, a.pkg)
+                putExtra(EXTRA_NOTIF_ID, nid)
+            }
+            val ignorePi = PendingIntent.getService(
+                this,
+                a.uid,
+                ignoreIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
             val n = Notification.Builder(this, CHANNEL_ALERT)
                 .setSmallIcon(R.drawable.ic_tile)
                 .setContentTitle("${a.name} boros di latar belakang")
                 .setContentText("Memakai ${formatBytes(a.usage.total)} saat tidak dibuka hari ini")
                 .setContentIntent(openApp(this))
+                .addAction(Notification.Action.Builder(null, "Abaikan", ignorePi).build())
                 .setAutoCancel(true)
                 .build()
-            nm.notify(BG_ID_BASE + a.uid, n)
+            nm.notify(nid, n)
             done += a.uid.toString()
         }
         if (heavy.isNotEmpty()) prefs.bgAlerted = "$today:${done.joinToString(",")}"
@@ -298,6 +401,9 @@ class MonitorService : Service() {
         const val CHANNEL = "monitor"
         const val CHANNEL_ALERT = "peringatan"
         const val CHANNEL_TOP = "monitor_atas"
+        const val ACTION_IGNORE_BG_APP = "com.amier.monitor.ACTION_IGNORE_BG_APP"
+        const val EXTRA_PKG = "extra_pkg"
+        const val EXTRA_NOTIF_ID = "extra_notif_id"
         private const val NOTIF_ID = 1
         private const val ALERT_ID = 2
         private const val BOOT_ID = 3

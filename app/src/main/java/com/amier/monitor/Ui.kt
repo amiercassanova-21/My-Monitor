@@ -542,6 +542,8 @@ fun SettingsScreen(
     onOpenBattery: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenBgWhitelist: (() -> Unit)? = null,
+    onExportBackup: (() -> Unit)? = null,
+    onImportBackup: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     var dialog by remember { mutableStateOf<SettingDialog?>(null) }
@@ -645,6 +647,8 @@ fun SettingsScreen(
                 NavRow("Kunci jaringan", "Info radio & menu jaringan seluler (pilih 4G/5G)", onOpenCellular)
             }
             Group("Lainnya") {
+                if (onExportBackup != null) NavRow("Cadangkan setelan", "Simpan setelan & riwayat tes/sinyal ke file JSON", onExportBackup)
+                if (onImportBackup != null) NavRow("Pulihkan setelan", "Muat ulang setelan & riwayat dari file cadangan", onImportBackup)
                 if (!state.batteryFree) NavRow("Optimasi baterai", "Matikan agar pemantau tidak dihentikan sistem", onOpenBattery)
                 NavRow("Tentang aplikasi", "Versi, cek update, catatan perubahan", onOpenAbout)
             }

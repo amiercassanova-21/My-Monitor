@@ -135,28 +135,48 @@ fun formatMbps(v: Double): String = when {
 } + " Mbps"
 
 /** Hasil satu kali tes kecepatan. [net] "Seluler"/"WiFi". */
-/** Hasil tes kecepatan. band = band aktif saat tes, mis. "5G n40 · 4G B3" (kosong bila tidak terbaca / data lama). pingMs < 0 = gagal/tidak tersedia. */
-data class SpeedResult(val time: Long, val pingMs: Long, val down: Double, val up: Double, val net: String, val band: String = "") {
+/** Hasil tes kecepatan. band = band aktif saat tes; pingMs/jitterMs < 0 = gagal/tidak tersedia. */
+data class SpeedResult(
+    val time: Long,
+    val pingMs: Long,
+    val down: Double,
+    val up: Double,
+    val net: String,
+    val band: String = "",
+    val jitterMs: Long = -1L,
+    val server: String = "",
+) {
     fun encode(): String {
         val safeNet = net.replace("|", " ").replace(";", " ")
         val safeBand = band.replace("|", " ").replace(";", " ")
-        return "$time|$pingMs|$down|$up|$safeNet|$safeBand"
+        val safeServer = server.replace("|", " ").replace(";", " ")
+        return "$time|$pingMs|$down|$up|$safeNet|$safeBand|$jitterMs|$safeServer"
     }
 
     companion object {
         fun decode(s: String): SpeedResult? {
             val p = s.split("|")
-            if (p.size != 5 && p.size != 6) return null
+            if (p.size !in 5..8) return null
             return SpeedResult(
-                p[0].toLongOrNull() ?: return null,
-                p[1].toLongOrNull() ?: return null,
-                p[2].toDoubleOrNull() ?: return null,
-                p[3].toDoubleOrNull() ?: return null,
-                p[4],
-                p.getOrElse(5) { "" },
+                time = p[0].toLongOrNull() ?: return null,
+                pingMs = p[1].toLongOrNull() ?: return null,
+                down = p[2].toDoubleOrNull() ?: return null,
+                up = p[3].toDoubleOrNull() ?: return null,
+                net = p[4],
+                band = p.getOrElse(5) { "" },
+                jitterMs = p.getOrNull(6)?.toLongOrNull() ?: -1L,
+                server = p.getOrElse(7) { "" },
             )
         }
     }
+}
+
+/** Format frekuensi WiFi MHz ke label GHz singkat, mis. "2,4 GHz", "5 GHz", "6 GHz". */
+fun formatWifiBand(freqMhz: Int): String = when {
+    freqMhz in 2400..2500 -> "2,4 GHz"
+    freqMhz in 5150..5925 -> "5 GHz"
+    freqMhz >= 5925 -> "6 GHz"
+    else -> "$freqMhz MHz"
 }
 
 /** Rata-rata hasil tes per kombinasi band. */
@@ -194,14 +214,15 @@ data class SignalHour(val hour: String, val avgDbm: Int, val samples: Int) {
 /** Kunci jam untuk riwayat sinyal, contoh "2026-12-19T10". */
 fun hourKey(t: java.time.LocalDateTime): String = String.format(Locale.ROOT, "%sT%02d", t.toLocalDate(), t.hour)
 
-/** Tambah satu sampel dBm ke riwayat (rata-rata berjalan per jam); simpan [keep] jam terakhir (bawaan 7 hari). */
+/** Tambah satu sampel dBm ke riwayat (rata-rata berjalan per jam, aman terhadap perubahan jam mundur); simpan [keep] jam terakhir. */
 fun addSignalSample(log: List<SignalHour>, hour: String, dbm: Int, keep: Int = 168): List<SignalHour> {
-    val last = log.lastOrNull()
-    val updated = if (last != null && last.hour == hour) {
-        val avg = Math.round((last.avgDbm.toDouble() * last.samples + dbm) / (last.samples + 1)).toInt()
-        log.dropLast(1) + last.copy(avgDbm = avg, samples = last.samples + 1)
+    val idx = log.indexOfFirst { it.hour == hour }
+    val updated = if (idx >= 0) {
+        val cur = log[idx]
+        val avg = Math.round((cur.avgDbm.toDouble() * cur.samples + dbm) / (cur.samples + 1)).toInt()
+        log.toMutableList().apply { this[idx] = cur.copy(avgDbm = avg, samples = cur.samples + 1) }
     } else {
-        log + SignalHour(hour, dbm, 1)
+        (log + SignalHour(hour, dbm, 1)).sortedBy { it.hour }
     }
     return updated.takeLast(keep)
 }

@@ -50,6 +50,8 @@ data class NetInfo(
     val wifiDbm: Int?,
     val active: String,
     val vpn: Boolean,
+    val wifiFreqMhz: Int? = null,
+    val wifiLinkMbps: Int? = null,
 )
 
 /** Label tipe jaringan seluler dari daftar sinyal Android. */
@@ -63,12 +65,26 @@ internal fun cellTypeLabel(nr: CellSignalStrengthNr?, lte: CellSignalStrengthLte
 }
 
 class NetReader(ctx: Context) {
-    private val tm = ctx.getSystemService(TelephonyManager::class.java)
+    private val baseTm = ctx.getSystemService(TelephonyManager::class.java)
     private val cm = ctx.getSystemService(ConnectivityManager::class.java)
+    private val wm = ctx.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
 
     private fun valid(v: Int) = v != CellInfoUnavailable && v != Int.MIN_VALUE
 
+    private fun dataTm(): TelephonyManager {
+        val sub = android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
+        return if (sub != android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            try {
+                baseTm.createForSubscriptionId(sub)
+            } catch (_: Exception) {
+                baseTm
+            }
+        } else baseTm
+    }
+
+    @Suppress("DEPRECATION")
     fun read(): NetInfo {
+        val tm = dataTm()
         val strengths: List<CellSignalStrength> = try {
             tm.signalStrength?.cellSignalStrengths ?: emptyList()
         } catch (e: Exception) {
@@ -93,10 +109,14 @@ class NetReader(ctx: Context) {
         val ref = lte ?: main
         val dbm = ref?.dbm?.takeIf { valid(it) && it < 0 }
 
-        @Suppress("DEPRECATION")
         val wifiCaps = cm.allNetworks.mapNotNull { cm.getNetworkCapabilities(it) }
             .firstOrNull { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) }
+        val wifiInfo = (if (android.os.Build.VERSION.SDK_INT >= 29) wifiCaps?.transportInfo as? android.net.wifi.WifiInfo else null)
+            ?: try { wm?.connectionInfo } catch (_: Exception) { null }
         val wifiDbm = wifiCaps?.signalStrength?.takeIf { it in -127..-1 }
+            ?: wifiInfo?.rssi?.takeIf { it in -127..-1 }
+        val wifiFreq = wifiInfo?.frequency?.takeIf { it > 0 }
+        val wifiLink = wifiInfo?.linkSpeed?.takeIf { it > 0 }
 
         val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
         val active = when {
@@ -115,6 +135,8 @@ class NetReader(ctx: Context) {
             wifiDbm = wifiDbm,
             active = active,
             vpn = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true,
+            wifiFreqMhz = if (active == "WiFi" || wifiDbm != null) wifiFreq else null,
+            wifiLinkMbps = if (active == "WiFi" || wifiDbm != null) wifiLink else null,
         )
     }
 
@@ -209,7 +231,25 @@ object SpeedTest {
     private const val UP_MAX = 40_000_000L
 
     /** Ping: nilai terkecil dari 5 sambungan TCP; null bila semua gagal (tidak menggagalkan tes). */
-    suspend fun ping(): Long? = (1..5).mapNotNull { tcpPing("$HOST:443") }.minOrNull()
+    suspend fun ping(): Long? = pingWithJitter().first
+
+    /** Ping (terkecil) & jitter (ms) dari 5 sambungan TCP. */
+    suspend fun pingWithJitter(): Pair<Long?, Long?> {
+        val samples = (1..5).map { tcpPing("$HOST:443") }
+        val min = samples.filterNotNull().minOrNull()
+        val jitter = pingStats(samples).jitter
+        return min to jitter
+    }
+
+    /** Label singkat dari URL server unduh. */
+    fun serverLabel(url: String): String = when {
+        "hetzner" in url -> "Hetzner SG"
+        "speedypage" in url -> "SpeedyPage SG"
+        "cloudflare" in url -> "Cloudflare"
+        else -> try { URL(url).host } catch (_: Exception) { url }
+    }
+
+    data class DownloadMeta(val mbps: Double, val server: String)
 
     /**
      * Server unduh berurutan. Cloudflare membatasi permintaan per IP (HTTP 429), dan IP seluler di Indonesia
@@ -223,32 +263,43 @@ object SpeedTest {
         "https://sg.lg.speedypage.com/100MB.test",
     )
 
-    /**
-     * Unduh selama ±8 detik; [onProgress] menerima Mbps sementara.
-     * Bila satu server menolak, pindah ke server berikutnya; bila data sudah sempat terukur, hasil itu dipakai.
-     * Mendukung beberapa koneksi paralel ([streams]) untuk kecepatan tinggi (>100 Mbps).
-     * Melempar IOException berisi alasan bila semua server gagal.
-     */
     suspend fun download(
         sources: List<String> = DOWNLOAD_SOURCES,
         streams: Int = 2,
         onProgress: (Double) -> Unit,
-    ): Double = withContext(Dispatchers.IO) {
+    ): Double = downloadWithMeta(sources, streams, onProgress).mbps
+
+    /**
+     * Unduh selama ±8 detik; [onProgress] menerima Mbps sementara.
+     * Koneksi aktif langsung diputus saat coroutine dibatalkan agar tombol "Hentikan" responsif.
+     */
+    suspend fun downloadWithMeta(
+        sources: List<String> = DOWNLOAD_SOURCES,
+        streams: Int = 2,
+        onProgress: (Double) -> Unit,
+    ): DownloadMeta = withContext(Dispatchers.IO) {
         val workerCount = streams.coerceIn(1, sources.size.coerceAtLeast(1))
         val total = java.util.concurrent.atomic.AtomicLong(0L)
         val started = java.util.concurrent.atomic.AtomicBoolean(false)
         val lastProgress = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
         val start = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
         val lastError = java.util.concurrent.atomic.AtomicReference("")
+        val usedServer = java.util.concurrent.atomic.AtomicReference("")
+        val activeConns = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
+        val cancelHandle = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion {
+            activeConns.forEach { c -> try { c.disconnect() } catch (_: Exception) {} }
+        }
 
         suspend fun runStream(initialIdx: Int) {
             val buf = ByteArray(64 * 1024)
             var idx = initialIdx % sources.size
             var tried = 0
             while (!started.get() || System.nanoTime() - start.get() < PHASE_NANOS) {
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                currentCoroutineContext().ensureActive()
+                val curUrl = sources[idx]
                 val failure: String? = try {
-                    val c = httpConn(sources[idx], 10_000)
+                    val c = httpConn(curUrl, 10_000)
+                    activeConns += c
                     try {
                         val code = c.responseCode
                         if (code != 200) {
@@ -256,13 +307,14 @@ object SpeedTest {
                         } else {
                             c.inputStream.use { input ->
                                 while (true) {
-                                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                    currentCoroutineContext().ensureActive()
                                     val n = input.read(buf)
                                     if (n < 0) break
                                     val now = System.nanoTime()
                                     if (started.compareAndSet(false, true)) {
                                         start.set(now)
                                         lastProgress.set(now)
+                                        usedServer.set(serverLabel(curUrl))
                                     }
                                     val curTotal = total.addAndGet(n.toLong())
                                     val prev = lastProgress.get()
@@ -275,9 +327,11 @@ object SpeedTest {
                             null
                         }
                     } finally {
-                        c.disconnect()
+                        activeConns -= c
+                        try { c.disconnect() } catch (_: Exception) {}
                     }
                 } catch (e: IOException) {
+                    currentCoroutineContext().ensureActive()
                     e.message ?: e.javaClass.simpleName
                 }
                 if (failure != null) {
@@ -289,13 +343,18 @@ object SpeedTest {
             }
         }
 
-        coroutineScope {
-            val jobs = (0 until workerCount).map { i -> launch { runStream(i) } }
-            jobs.forEach { it.join() }
+        try {
+            coroutineScope {
+                val jobs = (0 until workerCount).map { i -> launch { runStream(i) } }
+                jobs.forEach { it.join() }
+            }
+        } finally {
+            cancelHandle?.dispose()
+            activeConns.forEach { c -> try { c.disconnect() } catch (_: Exception) {} }
         }
         val measured = total.get()
         if (measured <= 0L) throw IOException("Unduh: semua server gagal (${lastError.get().ifBlank { "tidak terhubung" }})")
-        mbps(measured, System.nanoTime() - start.get())
+        DownloadMeta(mbps(measured, System.nanoTime() - start.get()), usedServer.get())
     }
 
     /** Unggah selama ±8 detik (maks. 40 MB) per potongan 2 MB; [onProgress] menerima Mbps sementara. */
@@ -304,34 +363,45 @@ object SpeedTest {
         var total = 0L
         val start = System.nanoTime()
         var lastError = ""
-        while (System.nanoTime() - start < PHASE_NANOS && total < UP_MAX) {
-            coroutineContext.ensureActive()
-            val c = httpConn("https://$HOST/__up?bytes=$UP_CHUNK", 15_000)
-            try {
-                c.requestMethod = "POST"
-                c.doOutput = true
-                c.setFixedLengthStreamingMode(UP_CHUNK)
-                c.setRequestProperty("Content-Type", "application/octet-stream")
-                c.outputStream.use { out ->
-                    var left = UP_CHUNK
-                    while (left > 0) {
-                        coroutineContext.ensureActive()
-                        val n = minOf(left, buf.size)
-                        out.write(buf, 0, n)
-                        left -= n
+        val activeConn = java.util.concurrent.atomic.AtomicReference<HttpURLConnection?>(null)
+        val cancelHandle = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion {
+            try { activeConn.get()?.disconnect() } catch (_: Exception) {}
+        }
+        try {
+            while (System.nanoTime() - start < PHASE_NANOS && total < UP_MAX) {
+                coroutineContext.ensureActive()
+                val c = httpConn("https://$HOST/__up?bytes=$UP_CHUNK", 15_000)
+                activeConn.set(c)
+                try {
+                    c.requestMethod = "POST"
+                    c.doOutput = true
+                    c.setFixedLengthStreamingMode(UP_CHUNK)
+                    c.setRequestProperty("Content-Type", "application/octet-stream")
+                    c.outputStream.use { out ->
+                        var left = UP_CHUNK
+                        while (left > 0) {
+                            coroutineContext.ensureActive()
+                            val n = minOf(left, buf.size)
+                            out.write(buf, 0, n)
+                            left -= n
+                        }
                     }
+                    val code = c.responseCode
+                    if (code != 200) throw IOException("Unggah: HTTP $code")
+                    total += UP_CHUNK
+                    onProgress(mbps(total, System.nanoTime() - start))
+                } catch (e: IOException) {
+                    coroutineContext.ensureActive()
+                    lastError = e.message ?: e.javaClass.simpleName
+                    if (total > 0L) break // pertahankan hasil terukur bila gagal di tengah jalan
+                    throw e
+                } finally {
+                    activeConn.compareAndSet(c, null)
+                    try { c.disconnect() } catch (_: Exception) {}
                 }
-                val code = c.responseCode
-                if (code != 200) throw IOException("Unggah: HTTP $code")
-                total += UP_CHUNK
-                onProgress(mbps(total, System.nanoTime() - start))
-            } catch (e: IOException) {
-                lastError = e.message ?: e.javaClass.simpleName
-                if (total > 0L) break // pertahankan hasil terukur bila gagal di tengah jalan
-                throw e
-            } finally {
-                c.disconnect()
             }
+        } finally {
+            cancelHandle?.dispose()
         }
         if (total <= 0L && lastError.isNotBlank()) throw IOException(lastError)
         mbps(total, System.nanoTime() - start)

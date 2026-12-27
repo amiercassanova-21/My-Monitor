@@ -57,6 +57,12 @@ object UpdateChecker {
 
 /** Catatan perubahan per versi (terbaru di atas). */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "1.6.3" to listOf(
+        "Lock band: cegah false positive \"Lock berhasil\" pada 5G NSA, filter SIM data aktif, fallback NR-ARFCN 5G, refresh segar widget Band aktif, dan pintasan tes kecepatan per band",
+        "Jaringan: auto-refresh IP publik saat ganti jaringan/VPN, info frekuensi & link speed WiFi, tampilan lonjakan ping, log 20 perpindahan band, kursor grafik kecepatan stabil, dan riwayat sinyal 24 jam / 7 hari",
+        "Riwayat & tes kecepatan: dialog rincian harian per aplikasi, simpan jitter & server tes, hapus riwayat tes, tahan rotasi layar, dan batal instan",
+        "Hemat baterai saat layar mati, tombol cepat \"Abaikan\" di notifikasi aplikasi boros, sisa kuota di gambar bagikan, dan cadangkan/pulihkan setelan JSON",
+    ),
     "1.6.2" to listOf(
         "Perbaikan Riwayat: mengetuk batang tanggal (termasuk hari ini) kini memperbarui daftar & total per aplikasi",
         "Perbaikan stabilitas & akurasi: notifikasi selalu di atas, tes kecepatan paralel, ping gagal tidak lagi tampil 0 ms, speed meter melayang, dan daftar abaikan aplikasi",

@@ -52,6 +52,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,18 +79,28 @@ internal class MainState : ViewModel() {
     var testState by mutableStateOf<TestState>(TestState.Idle)
     var testHistory by mutableStateOf<List<SpeedResult>>(emptyList())
     var speedHistory by mutableStateOf<List<Speed>>(emptyList())
+    var speedSeq by mutableStateOf(0L)
     var signalLog by mutableStateOf<List<SignalHour>>(emptyList())
     var pingSamples by mutableStateOf<List<Long?>>(emptyList())
     var sims by mutableStateOf<SimView?>(null)
     var bandTracker = BandTracker()
     var bandView by mutableStateOf(BandView(permission = true, sim = null, stats = emptyList()))
     var lastBandChange by mutableStateOf<BandChange?>(null)
+    var bandLog by mutableStateOf<List<BandChange>>(emptyList())
     var installedApps by mutableStateOf<List<Pair<String, String>>>(emptyList())
     var ignoredApps by mutableStateOf<Set<String>>(emptySet())
     var today by mutableStateOf(LocalDate.now())
     val iconCache = android.util.LruCache<String, ImageBitmap>(120)
+    val vmScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate)
     var testJob: Job? = null
     var pingJob: Job? = null
+    var ipJob: Job? = null
+    var lastIpKey: String? = null
+
+    override fun onCleared() {
+        vmScope.cancel()
+        super.onCleared()
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -141,7 +152,8 @@ class MainActivity : ComponentActivity() {
         isMediaTek = hasMediaTekEngineerMode(this)
         state.settings = readSettings()
         state.testHistory = prefs.speedTests
-        state.lastBandChange = prefs.bandLog.firstOrNull()
+        state.bandLog = prefs.bandLog
+        state.lastBandChange = state.bandLog.firstOrNull()
         state.ignoredApps = prefs.bgAlertIgnore
         state.bandView = state.bandView.copy(isMediaTek = isMediaTek)
         applySystemBars(prefs.themeMode)
@@ -159,6 +171,7 @@ class MainActivity : ComponentActivity() {
                     val sample = withContext(Dispatchers.IO) { meter.sample() }
                     state.speed = sample
                     state.speedHistory = (state.speedHistory + sample).takeLast(GRAPH_POINTS)
+                    state.speedSeq++
                     if (tick % 2 == 0) {
                         state.netInfo = withContext(Dispatchers.IO) { net.read() }
                     }
@@ -222,9 +235,17 @@ class MainActivity : ComponentActivity() {
                     if (needAsk) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     else MonitorService.start(this@MainActivity)
                 }
-                LaunchedEffect(state.tab, s.publicIpOn) {
-                    if (!s.publicIpOn) state.ip = null
-                    else if (state.tab == MainTab.NETWORK && state.ip !is IpState.Ready) loadIp()
+                val netKey = state.netInfo?.let { "${it.active}|${it.vpn}" }
+                LaunchedEffect(state.tab, s.publicIpOn, netKey) {
+                    if (!s.publicIpOn) {
+                        state.ipJob?.cancel()
+                        state.ip = null
+                        state.lastIpKey = null
+                    } else if (state.tab == MainTab.NETWORK) {
+                        if (state.ip !is IpState.Ready || state.lastIpKey != netKey) {
+                            loadIp(netKey)
+                        }
+                    }
                 }
                 LaunchedEffect(s.speedTestOn) { if (!s.speedTestOn && state.tab == MainTab.TEST) state.tab = MainTab.HOME }
                 BackHandler(enabled = state.pages.isNotEmpty() || state.tab != MainTab.HOME) {
@@ -292,6 +313,7 @@ class MainActivity : ComponentActivity() {
                 appIcon = ::appIcon,
                 onBack = null,
                 today = state.today,
+                loadAppDays = { uid, f, t -> withContext(Dispatchers.IO) { reader.dailyForApp(uid, f, t) } },
                 insets = noInsets,
             )
             MainTab.NETWORK -> NetworkScreen(
@@ -300,17 +322,28 @@ class MainActivity : ComponentActivity() {
                 pingOn = s.pingOn,
                 pingHost = s.pingHost,
                 ip = state.ip,
-                onRefreshIp = ::loadIp,
+                onRefreshIp = { loadIp(state.netInfo?.let { "${it.active}|${it.vpn}" }) },
                 onOpenCellular = { state.pages.add(MainPage.CELLULAR) },
                 onOpenBand = if (s.bandOn) ({ openBands() }) else null,
                 activeBands = if (s.bandOn) activeBandsLabel(state.bandView) else null,
                 lastBandChange = if (s.bandOn) state.lastBandChange else null,
+                bandLog = if (s.bandOn) state.bandLog else emptyList(),
+                onClearBandLog = {
+                    prefs.bandLog = emptyList()
+                    state.bandLog = emptyList()
+                    state.lastBandChange = null
+                },
                 pingStats = if (s.pingOn) pingStats(state.pingSamples) else null,
                 onPickPingHost = { applySetting(SettingChange.PingHost(it)) },
                 sims = if (s.simsOn) state.sims else null,
                 onAllowSims = { simLauncher.launch(Manifest.permission.READ_PHONE_STATE) },
                 speedHistory = if (s.speedGraphOn) state.speedHistory else null,
+                speedSeq = state.speedSeq,
                 signalLog = if (s.signalLogOn) state.signalLog else null,
+                onClearSignalLog = {
+                    prefs.signalLog = emptyList()
+                    state.signalLog = emptyList()
+                },
                 insets = noInsets,
             )
             MainTab.TEST -> SpeedTestScreen(
@@ -319,6 +352,15 @@ class MainActivity : ComponentActivity() {
                 history = state.testHistory,
                 onStart = ::startTest,
                 onStop = { state.testJob?.cancel() },
+                onDelete = { target ->
+                    val next = state.testHistory.filterNot { it === target || (it.time == target.time && it.down == target.down && it.up == target.up) }
+                    prefs.speedTests = next
+                    state.testHistory = next
+                },
+                onClearHistory = {
+                    prefs.speedTests = emptyList()
+                    state.testHistory = emptyList()
+                },
                 insets = noInsets,
             )
         }
@@ -327,16 +369,66 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun PageContent(page: MainPage, s: SettingsState) {
         when (page) {
-            MainPage.SETTINGS -> SettingsScreen(
-                state = s.copy(batteryFree = state.batteryFree),
-                onChange = ::applySetting,
-                onOpenCellular = { state.pages.add(MainPage.CELLULAR) },
-                onOpenOverlayPermission = ::openOverlayPermission,
-                onOpenBattery = ::openBattery,
-                onOpenAbout = { state.pages.add(MainPage.ABOUT) },
-                onOpenBgWhitelist = ::openWhitelist,
-                onBack = { state.pages.removeAt(state.pages.lastIndex) },
-            )
+            MainPage.SETTINGS -> {
+                val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+                    if (uri != null) {
+                        lifecycleScope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                try {
+                                    contentResolver.openOutputStream(uri)?.use { it.write(prefs.exportBackup().toByteArray(Charsets.UTF_8)) } != null
+                                } catch (_: Exception) {
+                                    false
+                                }
+                            }
+                            Toast.makeText(
+                                this@MainActivity,
+                                if (ok) "Setelan berhasil dicadangkan" else "Gagal menyimpan file cadangan",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                }
+                val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) {
+                        lifecycleScope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                try {
+                                    val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return@withContext false
+                                    prefs.importBackup(text)
+                                } catch (_: Exception) {
+                                    false
+                                }
+                            }
+                            if (ok) {
+                                state.settings = readSettings()
+                                state.testHistory = prefs.speedTests
+                                state.bandLog = prefs.bandLog
+                                state.lastBandChange = state.bandLog.firstOrNull()
+                                state.signalLog = prefs.signalLog
+                                state.ignoredApps = prefs.bgAlertIgnore
+                                state.bandView = withLocked(state.bandView)
+                                applySystemBars(prefs.themeMode)
+                                MonitorService.refreshTile(this@MainActivity)
+                                Toast.makeText(this@MainActivity, "Setelan berhasil dipulihkan", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(this@MainActivity, "File cadangan tidak valid", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+                SettingsScreen(
+                    state = s.copy(batteryFree = state.batteryFree),
+                    onChange = ::applySetting,
+                    onOpenCellular = { state.pages.add(MainPage.CELLULAR) },
+                    onOpenOverlayPermission = ::openOverlayPermission,
+                    onOpenBattery = ::openBattery,
+                    onOpenAbout = { state.pages.add(MainPage.ABOUT) },
+                    onOpenBgWhitelist = ::openWhitelist,
+                    onExportBackup = { exportLauncher.launch("amier-monitor-backup.json") },
+                    onImportBackup = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                    onBack = { state.pages.removeAt(state.pages.lastIndex) },
+                )
+            }
             MainPage.WHITELIST -> WhitelistScreen(
                 apps = state.installedApps,
                 ignored = state.ignoredApps,
@@ -365,9 +457,11 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenBandMode = { sel ->
                         if (sel.isNotEmpty()) {
-                            prefs.lockedBands = encodeBands(sel)
-                            prefs.lockedAt = System.currentTimeMillis()
-                            state.bandView = withLocked(state.bandView)
+                            Toast.makeText(
+                                this,
+                                "Setelah menekan SET di BandMode, kembali lalu ketuk \"Simpan sebagai band dikunci\".",
+                                Toast.LENGTH_LONG,
+                            ).show()
                         }
                         openBandMode()
                     },
@@ -386,6 +480,13 @@ class MainActivity : ComponentActivity() {
                     },
                     onBack = { state.pages.removeAt(state.pages.lastIndex) },
                     onOpenCellular = { state.pages.add(MainPage.CELLULAR) },
+                    onTestSpeed = {
+                        state.pages.clear()
+                        if (s.speedTestOn) {
+                            state.tab = MainTab.TEST
+                            startTest()
+                        }
+                    },
                 )
             }
             MainPage.CELLULAR -> CellularScreen(
@@ -485,16 +586,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Buka layar Lock band dengan pengukuran baru (kestabilan dihitung dari awal). */
+    /** Buka layar Lock band dengan mempertahankan sampel yang sudah terkumpul di tab Jaringan. */
     private fun openBands() {
-        state.bandTracker = BandTracker()
         state.bandView = withLocked(
             state.bandView.copy(
-                stats = emptyList(),
-                inferred = null,
-                inferredBy = null,
-                nrPresent = null,
-                rounds = 0,
+                stats = state.bandTracker.stats(),
                 isMediaTek = isMediaTek,
             ),
         )
@@ -554,6 +650,7 @@ class MainActivity : ComponentActivity() {
                 if (label != prev) {
                     val updatedLog = recordBandChange(prev, label, prefs.bandLog, now)
                     prefs.bandLog = updatedLog
+                    state.bandLog = updatedLog
                     state.lastBandChange = updatedLog.firstOrNull()
                     prefs.lastBands = label
                     prefs.lastBandsAt = now
@@ -616,9 +713,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun loadIp() {
+    private fun loadIp(key: String? = null) {
+        state.ipJob?.cancel()
+        state.lastIpKey = key
         state.ip = IpState.Loading
-        lifecycleScope.launch {
+        state.ipJob = state.vmScope.launch {
             val r = withContext(Dispatchers.IO) { fetchPublicIp() }
             state.ip = r.ip?.let { IpState.Ready(it) } ?: IpState.Failed(r.error ?: "Tidak diketahui")
         }
@@ -626,41 +725,47 @@ class MainActivity : ComponentActivity() {
 
     private fun startTest() {
         if (state.testJob?.isActive == true) return
-        state.testJob = lifecycleScope.launch {
+        val appCtx = applicationContext
+        val netSnap = NetReader(appCtx)
+        val bandPref = Prefs(appCtx)
+        state.testJob = state.vmScope.launch {
             try {
                 state.testState = TestState.Running("Ping", null, null, null, 0.0)
-                val activeBefore = withContext(Dispatchers.IO) { net.activeLabel() }
+                val activeBefore = withContext(Dispatchers.IO) { netSnap.activeLabel() }
                 // Band aktif saat tes (hanya di seluler & bila izin lokasi ada), untuk perbandingan per band.
-                val testBand = if (prefs.bandOn && activeBefore == "Seluler") {
+                val testBand = if (bandPref.bandOn && activeBefore == "Seluler") {
                     readBands()
                     activeBandsLabel(state.bandView).orEmpty()
                 } else {
                     ""
                 }
                 // Ping gagal (mis. port diblokir) tidak menggagalkan tes; ditulis -1 (tampil "—").
-                val p = SpeedTest.ping() ?: -1L
+                val (pingMin, pingJitter) = SpeedTest.pingWithJitter()
+                val p = pingMin ?: -1L
+                val j = pingJitter ?: -1L
                 val uiPing = p.takeIf { it >= 0L }
                 state.testState = TestState.Running("Unduh", uiPing, null, null, 0.0)
-                val d = SpeedTest.download { v ->
-                    runOnUiThread {
+                val dlMeta = SpeedTest.downloadWithMeta { v ->
+                    state.vmScope.launch {
                         if (state.testJob?.isActive == true) {
                             state.testState = TestState.Running("Unduh", uiPing, null, null, v)
                         }
                     }
                 }
+                val d = dlMeta.mbps
                 state.testState = TestState.Running("Unggah", uiPing, d, null, 0.0)
                 val u = SpeedTest.upload { v ->
-                    runOnUiThread {
+                    state.vmScope.launch {
                         if (state.testJob?.isActive == true) {
                             state.testState = TestState.Running("Unggah", uiPing, d, null, v)
                         }
                     }
                 }
-                val activeAfter = withContext(Dispatchers.IO) { net.activeLabel() }
+                val activeAfter = withContext(Dispatchers.IO) { netSnap.activeLabel() }
                 val finalBand = if (activeAfter == "Seluler") testBand else ""
-                val r = SpeedResult(System.currentTimeMillis(), p, d, u, activeAfter, finalBand)
-                prefs.speedTests = listOf(r) + prefs.speedTests
-                state.testHistory = prefs.speedTests
+                val r = SpeedResult(System.currentTimeMillis(), p, d, u, activeAfter, finalBand, j, dlMeta.server)
+                bandPref.speedTests = listOf(r) + bandPref.speedTests
+                state.testHistory = bandPref.speedTests
                 state.testState = TestState.Done(r)
             } catch (e: CancellationException) {
                 state.testState = TestState.Idle
@@ -673,10 +778,11 @@ class MainActivity : ComponentActivity() {
 
     private fun shareSummary() {
         val s = state.snap ?: return
+        val quotaGb = prefs.quotaGb
         lifecycleScope.launch {
             try {
                 val uri = withContext(Dispatchers.IO) {
-                    val bmp = ShareCard.render(s)
+                    val bmp = ShareCard.render(s, quotaGb)
                     try {
                         ShareCard.writeFile(this@MainActivity, bmp)
                     } finally {

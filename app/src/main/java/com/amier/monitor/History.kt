@@ -94,6 +94,7 @@ fun HistoryScreen(
     appIcon: (String) -> ImageBitmap?,
     onBack: (() -> Unit)?,
     today: LocalDate = LocalDate.now(),
+    loadAppDays: (suspend (Int, LocalDate, LocalDate) -> List<DayUsage>)? = null,
     insets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
 ) {
     var range by rememberSaveable { mutableStateOf(Range.CYCLE) }
@@ -107,6 +108,7 @@ fun HistoryScreen(
     var loadingDays by remember { mutableStateOf(true) }
     var loadingRangeApps by remember { mutableStateOf(true) }
     var loadingDayApps by remember { mutableStateOf(false) }
+    var detailApp by remember { mutableStateOf<AppUsage?>(null) }
 
     LaunchedEffect(range, cycleDay, today) {
         loadingDays = true
@@ -266,12 +268,87 @@ fun HistoryScreen(
                             AppFilter.BG -> it.bg
                         }
                     }.coerceAtLeast(1L)
-                    items(filteredApps, key = { it.uid }) { a -> AppRow(a, max, appFilter, appIcon) }
+                    items(filteredApps, key = { it.uid }) { a ->
+                        AppRow(a, max, appFilter, appIcon) { detailApp = a }
+                    }
                 }
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
     }
+
+    detailApp?.let { app ->
+        val (rangeFrom, rangeTo) = rangeDates(range, today, cycleDay)
+        AppDetailDialog(
+            app = app,
+            from = selectedDay?.date ?: rangeFrom,
+            to = selectedDay?.date ?: rangeTo,
+            loadAppDays = loadAppDays,
+            onDismiss = { detailApp = null },
+        )
+    }
+}
+
+@Composable
+private fun AppDetailDialog(
+    app: AppUsage,
+    from: LocalDate,
+    to: LocalDate,
+    loadAppDays: (suspend (Int, LocalDate, LocalDate) -> List<DayUsage>)?,
+    onDismiss: () -> Unit,
+) {
+    var appDays by remember(app.uid, from, to) { mutableStateOf<List<DayUsage>?>(null) }
+    LaunchedEffect(app.uid, from, to, loadAppDays) {
+        if (loadAppDays != null && from != to) {
+            appDays = loadAppDays(app.uid, from, to)
+        }
+    }
+    val fg = (app.usage.total - app.bg).coerceAtLeast(0L)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Tutup") } },
+        title = { Text(app.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    if (from == to) dayLabel(from) else "${dayMonth(from)} – ${dayMonth(to)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(formatBytes(app.usage.total), style = MaterialTheme.typography.headlineMedium.merge(Tnum), fontWeight = FontWeight.SemiBold)
+                SplitBar(app.usage, height = 6)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Legend("Seluler", mobileColor(), formatBytes(app.usage.mobile))
+                    Legend("WiFi", wifiColor(), formatBytes(app.usage.wifi))
+                }
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Latar depan", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(formatBytes(fg), style = MaterialTheme.typography.bodySmall.merge(Tnum), fontWeight = FontWeight.Medium)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Latar belakang", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(formatBytes(app.bg), style = MaterialTheme.typography.bodySmall.merge(Tnum), fontWeight = FontWeight.Medium)
+                }
+                if (loadAppDays != null && from != to) {
+                    HorizontalDivider()
+                    val loaded = appDays
+                    if (loaded == null) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        }
+                    } else if (loaded.isNotEmpty()) {
+                        Text("Grafik harian", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        StackedBars(loaded, Modifier.fillMaxWidth().height(90.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(dayMonth(loaded.first().date), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(dayMonth(loaded.last().date), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -336,7 +413,7 @@ private fun DayRow(d: DayUsage, isToday: Boolean) {
 }
 
 @Composable
-private fun AppRow(a: AppUsage, max: Long, filter: AppFilter, appIcon: (String) -> ImageBitmap?) {
+private fun AppRow(a: AppUsage, max: Long, filter: AppFilter, appIcon: (String) -> ImageBitmap?, onClick: () -> Unit) {
     val icon = remember(a.pkg) { a.pkg?.let(appIcon) }
     val headline = when (filter) {
         AppFilter.ALL -> a.usage.total
@@ -349,7 +426,7 @@ private fun AppRow(a: AppUsage, max: Long, filter: AppFilter, appIcon: (String) 
         AppFilter.WIFI -> Usage(0, a.usage.wifi)
         else -> a.usage
     }
-    Column {
+    Column(Modifier.clickable(onClick = onClick)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
                 Image(icon, contentDescription = null, modifier = Modifier.size(36.dp))

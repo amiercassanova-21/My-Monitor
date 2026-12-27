@@ -12,15 +12,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -47,8 +57,11 @@ fun SpeedTestScreen(
     history: List<SpeedResult>,
     onStart: () -> Unit,
     onStop: () -> Unit,
+    onDelete: ((SpeedResult) -> Unit)? = null,
+    onClearHistory: (() -> Unit)? = null,
     insets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
 ) {
+    var confirmClear by remember { mutableStateOf(false) }
     Scaffold(contentWindowInsets = insets, topBar = { BackBar("Tes kecepatan", null) }) { pad ->
         Column(
             Modifier
@@ -80,6 +93,20 @@ fun SpeedTestScreen(
                         Stat("Ping", ping?.let { "$it ms" })
                         Stat("Unduh", down?.let(::formatMbps))
                         Stat("Unggah", up?.let(::formatMbps))
+                    }
+                    if (state is TestState.Done) {
+                        val meta = listOfNotNull(
+                            state.result.jitterMs.takeIf { it >= 0L }?.let { "Jitter $it ms" },
+                            state.result.server.ifBlank { null },
+                        ).joinToString(" · ")
+                        if (meta.isNotEmpty()) {
+                            Text(
+                                meta,
+                                style = MaterialTheme.typography.labelSmall.merge(Tnum),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
                     }
                     Spacer(Modifier.height(16.dp))
                     if (state is TestState.Running) {
@@ -148,15 +175,21 @@ fun SpeedTestScreen(
             if (history.isNotEmpty()) {
                 AppCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp)) {
-                        Text("Riwayat tes", style = MaterialTheme.typography.titleMedium)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Riwayat tes", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            if (onClearHistory != null) {
+                                TextButton(onClick = { confirmClear = true }) { Text("Hapus semua") }
+                            }
+                        }
                         history.forEachIndexed { i, r ->
                             if (i > 0) HorizontalDivider()
                             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(Instant.ofEpochMilli(r.time).atZone(ZoneId.systemDefault()).format(TEST_TIME_FMT), style = MaterialTheme.typography.bodyMedium)
                                     val pingText = if (r.pingMs >= 0L) "ping ${r.pingMs} ms" else "ping —"
+                                    val jitterText = r.jitterMs.takeIf { it >= 0L }?.let { "jitter $it ms" }
                                     Text(
-                                        listOfNotNull(r.net, r.band.ifBlank { null }, pingText).joinToString(" · "),
+                                        listOfNotNull(r.net, r.band.ifBlank { null }, pingText, jitterText, r.server.ifBlank { null }).joinToString(" · "),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -164,6 +197,11 @@ fun SpeedTestScreen(
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text("↓ ${formatMbps(r.down)}", style = MaterialTheme.typography.bodyMedium.merge(Tnum), fontWeight = FontWeight.Medium)
                                     Text("↑ ${formatMbps(r.up)}", style = MaterialTheme.typography.bodySmall.merge(Tnum), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (onDelete != null) {
+                                    IconButton(onClick = { onDelete(r) }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Hapus hasil tes", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
                         }
@@ -178,6 +216,19 @@ fun SpeedTestScreen(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
             )
         }
+    }
+    if (confirmClear && onClearHistory != null) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Hapus riwayat tes?") },
+            text = { Text("Semua catatan hasil tes kecepatan dan perbandingan per band akan dihapus.") },
+            confirmButton = {
+                TextButton(onClick = { confirmClear = false; onClearHistory() }) { Text("Hapus") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("Batal") }
+            },
+        )
     }
 }
 

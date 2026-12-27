@@ -62,6 +62,24 @@ private val EARFCN_DL = listOf(
 
 fun lteBandOfEarfcn(earfcn: Int): Int? = EARFCN_DL.firstOrNull { earfcn in it.second }?.first
 
+/** Rentang NR-ARFCN unduh (3GPP TS 38.104) → nomor band 5G umum. Dipakai bila HP tidak mengisi CellIdentityNr.bands. */
+private val NR_ARFCN_DL = listOf(
+    1 to 422000..434000,
+    3 to 361000..376000,
+    5 to 173800..178800,
+    7 to 524000..538000,
+    8 to 185000..192000,
+    20 to 158200..164200,
+    28 to 151600..160600,
+    40 to 460000..480000,
+    41 to 499200..537999,
+    78 to 620000..653333,
+    77 to 620000..680000,
+    79 to 693334..733333,
+)
+
+fun nrBandOfArfcn(nrarfcn: Int): Int? = NR_ARFCN_DL.firstOrNull { nrarfcn in it.second }?.first
+
 /** Band yang ada di menu BandMode (sesuai band yang didukung HP, Xiaomi 14T Pro / MediaTek). */
 val SUPPORTED_BANDS: List<BandId> =
     listOf(1, 2, 3, 4, 5, 7, 8, 12, 13, 17, 18, 19, 20, 25, 26, 28, 32, 38, 39, 40, 41, 42, 48, 66).map { BandId(Rat.G4, it) } +
@@ -79,8 +97,8 @@ fun bandLevel(score: Int): BandLevel = when {
 /** Satu pengukuran sel: RSRP (dBm), SINR (dB, boleh null), RSRQ (dB, boleh null). */
 data class BandSample(val rsrp: Int, val sinr: Int? = null, val rsrq: Int? = null)
 
-/** Pengamatan satu sel dari HP. registered = sel yang sedang dipakai. */
-data class CellObs(val band: BandId, val registered: Boolean, val sample: BandSample)
+/** Pengamatan satu sel dari HP. registered = sel yang sedang dipakai. inferred = nomor band ditebak (5G NSA). */
+data class CellObs(val band: BandId, val registered: Boolean, val sample: BandSample, val inferred: Boolean = false)
 
 /** Hasil penilaian satu band. score 0..100; samples = jumlah pengukuran (kestabilan dinilai mulai 3). */
 data class BandStat(
@@ -90,6 +108,7 @@ data class BandStat(
     val sinr: Int?,
     val score: Int,
     val samples: Int,
+    val inferred: Boolean = false,
 ) {
     val level: BandLevel get() = bandLevel(score)
     val measuring: Boolean get() = samples < BandTracker.MIN_STABLE
@@ -128,20 +147,26 @@ fun bandScore(history: List<BandSample>): Int {
 class BandTracker(private val keep: Int = 30) {
     private val history = LinkedHashMap<BandId, ArrayDeque<BandSample>>()
     private val active = HashSet<BandId>()
+    private val inferredActive = HashSet<BandId>()
     private val lastSeen = HashMap<BandId, Int>()
     private var round = 0
 
-    /** Tambah satu putaran pembacaan. Sel terkuat per band yang dipakai; band yang hilang 15 putaran dibuang. */
+    /** Tambah satu putaran pembacaan. Sel terdaftar didahulukan; band yang hilang 15 putaran dibuang. */
     fun add(cells: List<CellObs>) {
         round++
         active.clear()
+        inferredActive.clear()
         cells.groupBy { it.band }.forEach { (band, list) ->
             val best = list.filter { it.registered }.maxByOrNull { it.sample.rsrp } ?: list.maxBy { it.sample.rsrp }
             val q = history.getOrPut(band) { ArrayDeque() }
             q.addLast(best.sample)
             while (q.size > keep) q.removeFirst()
             lastSeen[band] = round
-            if (list.any { it.registered }) active += band
+            val reg = list.filter { it.registered }
+            if (reg.isNotEmpty()) {
+                active += band
+                if (reg.all { it.inferred }) inferredActive += band
+            }
         }
         val stale = lastSeen.filterValues { round - it > 15 }.keys
         stale.forEach { history.remove(it); lastSeen.remove(it) }
@@ -150,7 +175,7 @@ class BandTracker(private val keep: Int = 30) {
     /** Semua band terlihat, urut skor tertinggi. */
     fun stats(): List<BandStat> = history.map { (band, q) ->
         val last = q.last()
-        BandStat(band, band in active, last.rsrp, last.sinr, bandScore(q), q.size)
+        BandStat(band, band in active, last.rsrp, last.sinr, bandScore(q), q.size, inferred = band in inferredActive)
     }.sortedByDescending { it.score }
 
     companion object {
@@ -193,13 +218,13 @@ sealed interface LockCheck {
 }
 
 /**
- * Bandingkan band aktif dengan pilihan yang dikunci. Hanya jenis jaringan yang ikut dikunci yang dicek
- * (mis. bila hanya 4G yang dipilih, band 5G aktif tidak dinilai).
+ * Bandingkan band aktif yang benar-benar dilaporkan modem dengan pilihan yang dikunci.
+ * Band tebakan (inferred / 5G NSA tanpa nomor band) tidak dihitung agar tidak memicu "Lock berhasil" palsu.
  */
 fun lockCheck(locked: Set<BandId>, stats: List<BandStat>): LockCheck {
     if (locked.isEmpty()) return LockCheck.Unknown
     val rats = locked.map { it.rat }.toSet()
-    val active = stats.filter { it.active && !it.band.unknown && it.band.rat in rats }.map { it.band }
+    val active = stats.filter { it.active && !it.band.unknown && !it.inferred && it.band.rat in rats }.map { it.band }
     if (active.isEmpty()) return LockCheck.Unknown
     return if (active.all { it in locked }) LockCheck.Ok(active) else LockCheck.NotApplied(active.filter { it !in locked })
 }
@@ -225,12 +250,12 @@ data class BandRead(val cells: List<CellObs>, val nrUnreported: BandSample?, val
 
 /**
  * Tambahkan sinyal 5G NSA (band tidak dilaporkan) sebagai sel aktif. Bila band 5G yang dikunci hanya satu,
- * HP pasti memakai band itu; selain itu dicatat sebagai band 5G tak dikenal (n?).
+ * HP diasumsikan memakai band itu (ditandai inferred = true agar tidak memalsukan status Lock berhasil).
  */
 fun withNsa(read: BandRead, locked: Set<BandId>): List<CellObs> {
     val s = read.nrUnreported ?: return read.cells
     val band = nsaGuess(read, locked)?.band ?: BandId(Rat.G5, 0)
-    return read.cells + CellObs(band, true, s)
+    return read.cells + CellObs(band, true, s, inferred = true)
 }
 
 /** Tebakan band 5G NSA yang dipakai HP beserta asalnya. */
@@ -238,7 +263,7 @@ data class NsaGuess(val band: BandId, val source: String)
 
 /**
  * Menebak band 5G NSA yang tidak dilaporkan HP:
- * 1) satu-satunya band 5G yang dikunci → pasti band itu;
+ * 1) satu-satunya band 5G yang dikunci → kemungkinan band itu;
  * 2) sinyalnya sama (selisih ≤ 1 dB) dengan tepat satu band menara 5G yang terdeteksi → kemungkinan besar band itu.
  */
 fun nsaGuess(read: BandRead, locked: Set<BandId>): NsaGuess? {
@@ -281,9 +306,23 @@ fun hasMediaTekEngineerMode(ctx: Context): Boolean = try {
 }
 
 class BandReader(private val ctx: Context) {
-    private val tm = ctx.getSystemService(TelephonyManager::class.java)
+    private val baseTm = ctx.getSystemService(TelephonyManager::class.java)
 
     private fun ok(v: Int) = v != CellInfo.UNAVAILABLE && v != Int.MIN_VALUE
+
+    /** TelephonyManager untuk SIM data aktif (mencegah sel dual-SIM tercampur). */
+    private fun dataTm(): TelephonyManager {
+        val sub = SubscriptionManager.getDefaultDataSubscriptionId()
+        return if (sub != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            try {
+                baseTm.createForSubscriptionId(sub)
+            } catch (_: Exception) {
+                baseTm
+            }
+        } else {
+            baseTm
+        }
+    }
 
     /** Slot SIM data aktif, mis. "SIM 1". */
     fun dataSim(): String? {
@@ -293,9 +332,39 @@ class BandReader(private val ctx: Context) {
         return if (slot >= 0) "SIM ${slot + 1}" else null
     }
 
+    /** Membaca sel 4G/5G secara segar (menunggu callback modem hingga [timeoutMs], fallback ke cache). */
+    @SuppressLint("MissingPermission")
+    fun readFresh(timeoutMs: Long = 2500L): BandRead {
+        val tm = dataTm()
+        if (Build.VERSION.SDK_INT >= 29) {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            var freshInfos: List<CellInfo>? = null
+            val exec = java.util.concurrent.Executors.newSingleThreadExecutor()
+            try {
+                tm.requestCellInfoUpdate(exec, object : TelephonyManager.CellInfoCallback() {
+                    override fun onCellInfo(cellInfo: MutableList<CellInfo>) {
+                        freshInfos = cellInfo
+                        latch.countDown()
+                    }
+
+                    override fun onError(errorCode: Int, detail: Throwable?) {
+                        latch.countDown()
+                    }
+                })
+                latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: Exception) {
+            } finally {
+                exec.shutdown()
+            }
+            if (freshInfos != null) return parse(tm, freshInfos!!)
+        }
+        return parse(tm, tm.allCellInfo ?: emptyList())
+    }
+
     /** Membaca sel 4G/5G di sekitar. Melempar SecurityException bila izin lokasi belum ada. */
     @SuppressLint("MissingPermission")
     fun read(): BandRead {
+        val tm = dataTm()
         val infos: List<CellInfo> = tm.allCellInfo ?: emptyList()
         // Minta data baru untuk putaran berikutnya (allCellInfo bisa berupa cache).
         if (Build.VERSION.SDK_INT >= 29) {
@@ -306,6 +375,10 @@ class BandReader(private val ctx: Context) {
             } catch (_: Exception) {
             }
         }
+        return parse(tm, infos)
+    }
+
+    private fun parse(tm: TelephonyManager, infos: List<CellInfo>): BandRead {
         val out = ArrayList<CellObs>()
         var nrUnreported: BandSample? = null
         for (c in infos) {
@@ -327,7 +400,8 @@ class BandReader(private val ctx: Context) {
                     val s = c.cellSignalStrength as? CellSignalStrengthNr ?: continue
                     if (!ok(s.ssRsrp)) continue
                     val id = c.cellIdentity as? CellIdentityNr
-                    val band = if (Build.VERSION.SDK_INT >= 30) id?.bands?.firstOrNull() else null
+                    val band = (if (Build.VERSION.SDK_INT >= 30) id?.bands?.firstOrNull() else null)
+                        ?: id?.nrarfcn?.takeIf(::ok)?.let(::nrBandOfArfcn)
                     if (band == null) {
                         if (c.isRegistered) nrUnreported = nrSample(s)
                         continue

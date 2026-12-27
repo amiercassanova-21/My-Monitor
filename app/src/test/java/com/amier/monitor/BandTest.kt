@@ -104,9 +104,9 @@ class BandTest {
     @Test fun nsaDisimpulkanDariBandDikunci() {
         val cells = listOf(CellObs(BandId(Rat.G4, 3), true, BandSample(-104)))
         val nsa = BandSample(-88, 21)
-        // Satu band 5G dikunci → band aktif pasti itu.
+        // Satu band 5G dikunci → diasumsikan band itu (ditandai inferred = true).
         val one = withNsa(BandRead(cells, nsa, true), setOf(BandId(Rat.G4, 3), BandId(Rat.G5, 40)))
-        assertEquals(CellObs(BandId(Rat.G5, 40), true, nsa), one.last())
+        assertEquals(CellObs(BandId(Rat.G5, 40), true, nsa, inferred = true), one.last())
         // Tidak/lebih dari satu band 5G dikunci → band tak dikenal (n?).
         val unk = withNsa(BandRead(cells, nsa, true), setOf(BandId(Rat.G5, 40), BandId(Rat.G5, 1)))
         assertTrue(unk.last().band.unknown)
@@ -179,5 +179,22 @@ class BandTest {
             ),
         )
         assertEquals("5G band ? · 4G B3", formatActiveBands(listOf(st(BandId(Rat.G5, 0), true), st(BandId(Rat.G4, 3), true))))
+    }
+
+    @Test fun nrArfcnDanCegahFalsePositiveLock() {
+        assertEquals(1, nrBandOfArfcn(426000))
+        assertEquals(3, nrBandOfArfcn(368000))
+        assertEquals(40, nrBandOfArfcn(468000))
+        assertEquals(78, nrBandOfArfcn(632000))
+        assertEquals(79, nrBandOfArfcn(700000))
+        assertNull(nrBandOfArfcn(1000))
+
+        // Sinyal 5G NSA yang nomor bandnya ditebak dari band dikunci tidak boleh memalsukan "Lock berhasil".
+        val read = BandRead(listOf(CellObs(BandId(Rat.G4, 3), true, BandSample(-95))), BandSample(-88, 18), true)
+        val t = BandTracker()
+        repeat(3) { t.add(withNsa(read, setOf(BandId(Rat.G5, 40)))) }
+        val stats = t.stats()
+        assertTrue(stats.first { it.band == BandId(Rat.G5, 40) }.inferred)
+        assertEquals(LockCheck.Unknown, lockCheck(setOf(BandId(Rat.G5, 40)), stats))
     }
 }

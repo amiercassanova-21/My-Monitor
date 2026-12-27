@@ -43,7 +43,7 @@ class BandWidget : AppWidgetProvider() {
             if (!granted) return
             try {
                 val prefs = Prefs(ctx)
-                val r = BandReader(ctx).read()
+                val r = BandReader(ctx).readFresh()
                 val locked = decodeBands(prefs.lockedBands)
                 val tracker = BandTracker()
                 tracker.add(withNsa(r, locked))

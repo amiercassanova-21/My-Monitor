@@ -211,6 +211,7 @@ class ScreensTest {
             operator = "XL Axiata", cellType = "4G", cellDbm = -97, cellLevel = 3,
             cellDetail = listOf("RSRP" to "-97 dBm", "RSRQ" to "-11 dB", "SNR" to "12 dB"),
             wifiDbm = -58, active = "WiFi", vpn = true,
+            wifiFreqMhz = 5180, wifiLinkMbps = 866,
         )
         rule.setContent {
             AppTheme(true) {
@@ -220,10 +221,15 @@ class ScreensTest {
                     onRefreshIp = {}, onOpenCellular = {}, onOpenBand = {},
                     activeBands = "5G n40 · 4G B3",
                     lastBandChange = BandChange(1_766_070_000_000, "4G B3", "5G n40 · 4G B3"),
+                    bandLog = listOf(
+                        BandChange(1_766_070_000_000, "4G B3", "5G n40 · 4G B3"),
+                        BandChange(1_766_069_000_000, "4G B1", "4G B3"),
+                    ),
                     pingStats = pingStats(listOf(30L, 34L, null, 28L, 41L, 33L)),
                     onPickPingHost = {},
                     sims = SimView.Ready(listOf(SimInfo(2, "Telkomsel", "4G", -88, 3, false))),
                     speedHistory = (0 until 60).map { Speed(((kotlin.math.sin(it / 6.0) + 1.3) * 900_000).toLong(), ((kotlin.math.cos(it / 5.0) + 1.2) * 150_000).toLong()) },
+                    speedSeq = 59L,
                     signalLog = (0 until 20).map { h ->
                         SignalHour(hourKey(java.time.LocalDateTime.of(2026, 12, 19, 10, 0).minusHours((19 - h).toLong())), -118 + (h * 37 % 45), 60)
                     },
@@ -233,14 +239,19 @@ class ScreensTest {
         }
         // "-97 dBm" tampil dua kali: angka utama & baris RSRP.
         rule.onAllNodesWithText("-97 dBm").assertCountEquals(2)
+        rule.onNodeWithText("5 GHz", substring = true).assertExists()
+        rule.onNodeWithText("866 Mbps", substring = true).assertExists()
         rule.onNodeWithText("Jitter").assertExists()
         rule.onNodeWithText("16%").assertExists()
         rule.onNodeWithText("SIM 2").assertExists()
         rule.onNodeWithText("Kecepatan 60 detik terakhir").assertIsDisplayed()
         rule.onNodeWithText("Riwayat sinyal 24 jam").assertExists()
+        rule.onNodeWithText("7 hari").assertExists()
         rule.onNodeWithText("Band aktif: 5G n40 · 4G B3").assertIsDisplayed()
         rule.onNodeWithText("Kekuatan sinyal dari menara").assertExists()
-        rule.onNodeWithText("Perpindahan terakhir").assertExists()
+        rule.onNodeWithText("Perpindahan terakhir").performClick()
+        rule.onNodeWithText("Riwayat perpindahan band").assertExists()
+        rule.onNodeWithText("Tutup").performClick()
         rule.onNodeWithText("Sembunyikan").performScrollTo().performClick()
         rule.onNodeWithText("•••.•••.•••.•••").assertExists()
         rule.onNodeWithText("Tampilkan").performClick()

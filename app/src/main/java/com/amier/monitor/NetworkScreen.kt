@@ -86,15 +86,20 @@ fun NetworkScreen(
     onOpenBand: (() -> Unit)? = null,
     activeBands: String? = null,
     lastBandChange: BandChange? = null,
+    bandLog: List<BandChange> = emptyList(),
+    onClearBandLog: (() -> Unit)? = null,
     pingStats: PingStats? = null,
     onPickPingHost: ((String) -> Unit)? = null,
     sims: SimView? = null,
     onAllowSims: (() -> Unit)? = null,
     speedHistory: List<Speed>? = null,
+    speedSeq: Long = 0L,
     signalLog: List<SignalHour>? = null,
+    onClearSignalLog: (() -> Unit)? = null,
     now: LocalDateTime = LocalDateTime.now(),
     insets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
 ) {
+    val shownBandLog = if (bandLog.isNotEmpty()) bandLog else listOfNotNull(lastBandChange)
     Scaffold(contentWindowInsets = insets, topBar = { BackBar("Jaringan", null) }) { pad ->
         Column(
             Modifier
@@ -111,7 +116,9 @@ fun NetworkScreen(
                 level = info?.cellLevel ?: 0,
                 detail = info?.cellDetail.orEmpty(),
                 bands = activeBands,
-                lastBandChange = lastBandChange,
+                lastBandChange = lastBandChange ?: shownBandLog.firstOrNull(),
+                bandLog = shownBandLog,
+                onClearBandLog = onClearBandLog,
             )
             when (sims) {
                 null -> {}
@@ -126,11 +133,16 @@ fun NetworkScreen(
                     )
                 }
             }
-            if (info?.wifiDbm != null) {
-                SignalCard("WiFi", "Terhubung", info.wifiDbm, wifiLevel(info.wifiDbm), emptyList(), wifi = true)
+            if (info?.active == "WiFi" || info?.wifiDbm != null) {
+                val wifiSub = listOfNotNull(
+                    "Terhubung",
+                    info.wifiFreqMhz?.let(::formatWifiBand),
+                    info.wifiLinkMbps?.let { "$it Mbps" },
+                ).joinToString(" · ")
+                SignalCard("WiFi", wifiSub, info.wifiDbm, info.wifiDbm?.let(::wifiLevel) ?: 0, emptyList(), wifi = true)
             }
-            if (speedHistory != null) SpeedGraphCard(speedHistory)
-            if (signalLog != null) SignalHistoryCard(signalLog, now)
+            if (speedHistory != null) SpeedGraphCard(speedHistory, speedSeq)
+            if (signalLog != null) SignalHistoryCard(signalLog, now, onClearSignalLog)
             AppCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp)) {
                     Text("Koneksi", style = MaterialTheme.typography.titleMedium)
@@ -176,7 +188,12 @@ fun NetworkScreen(
                                 }
                             }
                         }
-                        LowRow("Ping ke $pingHost", "Waktu bolak-balik data", (st?.avg ?: ping)?.let { "$it ms" }, (st?.avg ?: ping)?.let(::pingGrade))
+                        val pingVal = when {
+                            spike && st?.avg != null && ping != null -> "${st.avg} ms (terbaru $ping ms)"
+                            else -> (st?.avg ?: ping)?.let { "$it ms" }
+                        }
+                        val pingGradeVal = (if (spike) ping else (st?.avg ?: ping))?.let(::pingGrade)
+                        LowRow("Ping ke $pingHost", "Waktu bolak-balik data", pingVal, pingGradeVal)
                         LowRow("Jitter", "Naik-turunnya ping", st?.jitter?.let { "$it ms" }, st?.jitter?.let(::jitterGrade))
                         LowRow(
                             "Packet loss",
@@ -266,9 +283,12 @@ private fun SignalCard(
     detail: List<Pair<String, String>>,
     bands: String? = null,
     lastBandChange: BandChange? = null,
+    bandLog: List<BandChange> = emptyList(),
+    onClearBandLog: (() -> Unit)? = null,
     wifi: Boolean = false,
 ) {
     var help by remember { mutableStateOf(false) }
+    var showBandLog by remember { mutableStateOf(false) }
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -312,7 +332,23 @@ private fun SignalCard(
                     .atZone(ZoneId.systemDefault())
                     .format(DateTimeFormatter.ofPattern("HH.mm", ID_LOCALE))
                 HorizontalDivider(Modifier.padding(top = 12.dp))
-                KeyValue("Perpindahan terakhir", "$timeStr · ${lastBandChange.from} → ${lastBandChange.to}")
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { showBandLog = true }
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Perpindahan terakhir", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "$timeStr · ${lastBandChange.from} → ${lastBandChange.to}",
+                        style = MaterialTheme.typography.bodySmall.merge(Tnum),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
             if (detail.isNotEmpty()) {
                 HorizontalDivider(Modifier.padding(vertical = 12.dp))
@@ -327,6 +363,43 @@ private fun SignalCard(
         }
     }
     if (help) SignalHelpDialog(wifi) { help = false }
+    if (showBandLog) {
+        val fmt = DateTimeFormatter.ofPattern("d MMM, HH.mm", ID_LOCALE)
+        AlertDialog(
+            onDismissRequest = { showBandLog = false },
+            title = { Text("Riwayat perpindahan band") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (bandLog.isEmpty()) {
+                        Text("Belum ada perpindahan band tercatat.", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        bandLog.forEachIndexed { i, entry ->
+                            if (i > 0) HorizontalDivider()
+                            val ts = Instant.ofEpochMilli(entry.time).atZone(ZoneId.systemDefault()).format(fmt)
+                            val dur = if (i < bandLog.lastIndex) {
+                                val diffSec = ((entry.time - bandLog[i + 1].time) / 1000L).coerceAtLeast(0L)
+                                when {
+                                    diffSec < 60L -> " · bertahan ${diffSec} dtk"
+                                    diffSec < 3600L -> " · bertahan ${diffSec / 60L} mnt"
+                                    else -> " · bertahan ${diffSec / 3600L} jam"
+                                }
+                            } else ""
+                            Column {
+                                Text("$ts$dur", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${entry.from} → ${entry.to}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = if (onClearBandLog != null && bandLog.isNotEmpty()) {
+                {
+                    TextButton(onClick = { onClearBandLog(); showBandLog = false }) { Text("Hapus log") }
+                }
+            } else null,
+            confirmButton = { TextButton(onClick = { showBandLog = false }) { Text("Tutup") } },
+        )
+    }
 }
 
 /** Satu angka sinyal: nama, arti singkat, nilai, dan penilaian berwarna (Bagus/Sedang/Lemah). */
@@ -424,14 +497,15 @@ private fun HelpText(title: String, body: String) {
 
 /** Grafik garis kecepatan unduh & unggah 60 detik terakhir (interaktif: ketuk titik untuk rincian). */
 @Composable
-private fun SpeedGraphCard(history: List<Speed>) {
+private fun SpeedGraphCard(history: List<Speed>, speedSeq: Long = 0L) {
     val down = mobileColor()
     val up = wifiColor()
     val grid = MaterialTheme.colorScheme.outlineVariant
     val max = (history.maxOfOrNull { maxOf(it.down, it.up) } ?: 0L).coerceAtLeast(125_000L) // min. skala 1 Mbps
-    var selected by remember { mutableStateOf<Int?>(null) }
-    val selIdx = selected?.coerceIn(0, (history.size - 1).coerceAtLeast(0))
-    val selSpeed = if (selIdx != null && history.isNotEmpty()) history[selIdx] else null
+    var selectedSeq by remember { mutableStateOf<Long?>(null) }
+    val firstSeq = speedSeq - (history.size - 1).coerceAtLeast(0)
+    val selIdx = selectedSeq?.let { (it - firstSeq).toInt() }?.takeIf { it in history.indices }
+    val selSpeed = selIdx?.let { history[it] }
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -447,13 +521,14 @@ private fun SpeedGraphCard(history: List<Speed>) {
                 Modifier
                     .fillMaxWidth()
                     .height(110.dp)
-                    .pointerInput(history.size) {
+                    .pointerInput(history.size, speedSeq) {
                         if (history.size < 2) return@pointerInput
                         detectTapGestures { offset ->
                             val step = size.width / (GRAPH_POINTS - 1f)
                             val x0 = size.width - (history.size - 1) * step
                             val idx = ((offset.x - x0) / step).toInt().coerceIn(0, history.lastIndex)
-                            selected = if (selected == idx) null else idx
+                            val tappedSeq = firstSeq + idx
+                            selectedSeq = if (selectedSeq == tappedSeq) null else tappedSeq
                         }
                     },
             ) {
@@ -522,12 +597,14 @@ private fun SpeedGraphCard(history: List<Speed>) {
     }
 }
 
-/** Riwayat sinyal seluler 24 jam terakhir: satu batang per jam, interaktif (ketuk untuk rincian). */
+/** Riwayat sinyal seluler 24 jam atau 7 hari terakhir: satu batang per jam, interaktif (ketuk untuk rincian). */
 @Composable
-private fun SignalHistoryCard(log: List<SignalHour>, now: LocalDateTime) {
+private fun SignalHistoryCard(log: List<SignalHour>, now: LocalDateTime, onClear: (() -> Unit)? = null) {
+    var weekMode by remember { mutableStateOf(false) }
     val curHour = hourKey(now)
-    val (hours, slots, known) = remember(log, curHour) {
-        val h = (23 downTo 0).map { now.minusHours(it.toLong()) }
+    val count = if (weekMode) 168 else 24
+    val (hours, slots, known) = remember(log, curHour, count) {
+        val h = (count - 1 downTo 0).map { now.minusHours(it.toLong()) }
         val byHour = log.associateBy { it.hour }
         val s = h.map { byHour[hourKey(it)] }
         Triple(h, s, s.filterNotNull())
@@ -536,15 +613,22 @@ private fun SignalHistoryCard(log: List<SignalHour>, now: LocalDateTime) {
     val mid = Color(0xFFE0A100)
     val bad = MaterialTheme.colorScheme.error
     val empty = MaterialTheme.colorScheme.surfaceVariant
-    var selected by remember { mutableStateOf<Int?>(null) }
+    var selected by remember(weekMode) { mutableStateOf<Int?>(null) }
     val selHour = selected?.let { slots.getOrNull(it) }
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Riwayat sinyal 24 jam", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text(
+                    if (weekMode) "Riwayat sinyal 7 hari" else "Riwayat sinyal 24 jam",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
                 if (selHour != null) {
+                    val label = if (weekMode) {
+                        "${selHour.hour.substring(5, 10)} ${selHour.hour.takeLast(2)}.00"
+                    } else "${selHour.hour.takeLast(2)}.00"
                     Text(
-                        "${selHour.hour.takeLast(2)}.00 · ${selHour.avgDbm} dBm",
+                        "$label · ${selHour.avgDbm} dBm",
                         style = MaterialTheme.typography.labelSmall.merge(Tnum),
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold,
@@ -555,7 +639,19 @@ private fun SignalHistoryCard(log: List<SignalHour>, now: LocalDateTime) {
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(selected = !weekMode, onClick = { weekMode = false }, label = { Text("24 jam") })
+                FilterChip(selected = weekMode, onClick = { weekMode = true }, label = { Text("7 hari") })
+                Spacer(Modifier.weight(1f))
+                if (onClear != null && log.isNotEmpty()) {
+                    TextButton(onClick = onClear) { Text("Hapus") }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             Canvas(
                 Modifier
                     .fillMaxWidth()
@@ -568,7 +664,7 @@ private fun SignalHistoryCard(log: List<SignalHour>, now: LocalDateTime) {
                     },
             ) {
                 val slot = size.width / slots.size
-                val bw = slot * 0.7f
+                val bw = if (weekMode) slot else slot * 0.7f
                 slots.forEachIndexed { i, h ->
                     val x = i * slot + (slot - bw) / 2
                     val alpha = if (selHour == null || selected == i) 1f else 0.35f
@@ -584,7 +680,8 @@ private fun SignalHistoryCard(log: List<SignalHour>, now: LocalDateTime) {
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(String.format(ID_LOCALE, "%02d.00", hours.first().hour), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val leftText = if (weekMode) dayMonth(hours.first().toLocalDate()) else String.format(ID_LOCALE, "%02d.00", hours.first().hour)
+                Text(leftText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Ketuk batang untuk detail", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Sekarang", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

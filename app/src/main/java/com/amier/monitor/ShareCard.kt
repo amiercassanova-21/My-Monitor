@@ -13,7 +13,7 @@ import java.io.File
 /** Gambar ringkasan pemakaian siklus ini (1080×1350, tanpa daftar aplikasi), siap dibagikan ke WhatsApp/status. */
 object ShareCard {
 
-    fun render(snap: Snapshot): Bitmap {
+    fun render(snap: Snapshot, quotaGb: Float = 0f): Bitmap {
         val w = 1080
         val h = 1350
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -49,6 +49,28 @@ object ShareCard {
         text(formatBytes(snap.cycle.mobile), w - 90f, 590f, 40f, white, bold, Paint.Align.RIGHT)
         text("WiFi", 90f, 660f, 40f, violet, bold)
         text(formatBytes(snap.cycle.wifi), w - 90f, 660f, 40f, white, bold, Paint.Align.RIGHT)
+
+        // Hari ini
+        p.color = 0xFF262626.toInt()
+        c.drawLine(90f, 740f, w - 90f, 740f, p)
+        text("Hari ini", 90f, 820f, 38f, muted)
+        text(formatBytes(snap.today.total), w - 90f, 820f, 42f, white, bold, Paint.Align.RIGHT)
+        text("Seluler ${formatBytes(snap.today.mobile)} · WiFi ${formatBytes(snap.today.wifi)}", 90f, 875f, 32f, muted)
+
+        // Sisa kuota (bila diisi)
+        val quota = quotaBytesOf(quotaGb)
+        if (quota > 0L) {
+            val pct = (snap.cycle.mobile * 100 / quota).coerceIn(0L, 999L)
+            val left = (quota - snap.cycle.mobile).coerceAtLeast(0L)
+            val qBar = RectF(90f, 960f, w - 90f, 990f)
+            p.color = 0xFF262626.toInt(); c.drawRoundRect(qBar, 15f, 15f, p)
+            val qFrac = (snap.cycle.mobile.toFloat() / quota).coerceIn(0f, 1f)
+            p.color = if (qFrac >= 0.9f) 0xFFFF8A80.toInt() else teal
+            c.drawRoundRect(RectF(qBar.left, qBar.top, qBar.left + qBar.width() * qFrac, qBar.bottom), 15f, 15f, p)
+            text("Sisa kuota seluler", 90f, 1060f, 36f, muted)
+            text(formatBytes(left), w - 90f, 1060f, 40f, white, bold, Paint.Align.RIGHT)
+            text("Terpakai $pct% dari ${formatBytes(quota)}", 90f, 1110f, 30f, muted)
+        }
 
         text("By: Amier Cassanova", w / 2f, h - 90f, 34f, muted, align = Paint.Align.CENTER)
         return bmp

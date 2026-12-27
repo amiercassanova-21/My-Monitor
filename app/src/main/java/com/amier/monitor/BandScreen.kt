@@ -73,6 +73,7 @@ fun BandScreen(
     onClearLock: () -> Unit,
     onBack: () -> Unit,
     onOpenCellular: (() -> Unit)? = null,
+    onTestSpeed: (() -> Unit)? = null,
 ) {
     // Pilihan dimulai dari band yang terakhir dikunci dan ikut tersinkron saat kunci dihapus/diubah.
     val selected = remember { mutableStateListOf<BandId>().apply { addAll(view.locked) } }
@@ -106,7 +107,7 @@ fun BandScreen(
                 }
             } else {
                 if (view.locked.isNotEmpty()) LockedCard(view, onClearLock)
-                ActiveCard(view)
+                ActiveCard(view, onTestSpeed)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "Pilih band",
@@ -204,8 +205,14 @@ fun BandScreen(
 @Composable
 private fun LockedCard(view: BandView, onClear: () -> Unit) {
     val check = lockCheck(view.locked, view.stats)
+    val hasInferredNr = view.stats.any { it.active && it.inferred && it.band.rat == Rat.G5 }
     val (color, title, note) = when (check) {
-        is LockCheck.Ok -> Triple(Green, "Lock berhasil", "HP sedang memakai ${check.active.joinToString(", ") { it.name }}, sesuai pilihan.")
+        is LockCheck.Ok -> {
+            val extra = if (hasInferredNr && view.locked.any { it.rat == Rat.G5 }) {
+                " Nomor band 5G tidak dilaporkan modem (5G NSA), jadi hanya 4G yang bisa dipastikan."
+            } else ""
+            Triple(Green, "Lock berhasil", "HP sedang memakai ${check.active.joinToString(", ") { it.name }}, sesuai pilihan.$extra")
+        }
         is LockCheck.NotApplied -> Triple(
             Yellow,
             "Belum diterapkan",
@@ -213,8 +220,9 @@ private fun LockedCard(view: BandView, onClear: () -> Unit) {
         )
         LockCheck.Unknown -> Triple(
             MaterialTheme.colorScheme.onSurfaceVariant,
-            "Menunggu data band aktif",
-            "Status dicek otomatis begitu band aktif terbaca.",
+            if (hasInferredNr) "Belum bisa dipastikan" else "Menunggu data band aktif",
+            if (hasInferredNr) "Modem tidak melaporkan nomor band 5G NSA secara langsung, sehingga status lock tidak bisa dipastikan otomatis."
+            else "Status dicek otomatis begitu band aktif terbaca.",
         )
     }
     val steps = bandModeSteps(view.locked)
@@ -270,7 +278,7 @@ private fun LockedCard(view: BandView, onClear: () -> Unit) {
 }
 
 @Composable
-private fun ActiveCard(view: BandView) {
+private fun ActiveCard(view: BandView, onTestSpeed: (() -> Unit)? = null) {
     val active = view.stats.filter { it.active }.sortedByDescending { it.band.rat }
     val unknownNr = active.any { it.band.unknown }
     AppCard(Modifier.fillMaxWidth()) {
@@ -318,6 +326,11 @@ private fun ActiveCard(view: BandView) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 12.dp),
                 )
+            }
+            if (onTestSpeed != null && active.isNotEmpty()) {
+                OutlinedButton(onClick = onTestSpeed, modifier = Modifier.padding(top = 14.dp).fillMaxWidth()) {
+                    Text("Tes kecepatan di band ini")
+                }
             }
         }
     }

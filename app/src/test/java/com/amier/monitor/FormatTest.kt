@@ -148,6 +148,21 @@ class FormatTest {
         assertEquals(-90, h.single().avgDbm)
         val h2 = addSignalSample(listOf(SignalHour("2026-12-27T10", -90, 2)), "2026-12-27T10", -92)
         assertEquals(-91, h2.single().avgDbm)
+
+        // Jam mundur tidak boleh membuat entri duplikat.
+        val merged = addSignalSample(
+            listOf(SignalHour("2026-12-27T09", -90, 1), SignalHour("2026-12-27T10", -85, 1)),
+            "2026-12-27T09",
+            -94,
+        )
+        assertEquals(2, merged.size)
+        assertEquals(SignalHour("2026-12-27T09", -92, 2), merged[0])
+
+        val full = SpeedResult(123L, 22L, 88.5, 24.0, "Seluler", "5G n40", jitterMs = 6L, server = "Cloudflare")
+        assertEquals(full, SpeedResult.decode(full.encode()))
+        assertEquals("2,4 GHz", formatWifiBand(2412))
+        assertEquals("5 GHz", formatWifiBand(5180))
+        assertEquals("6 GHz", formatWifiBand(5955))
     }
 
     @Test fun pingJitterLoss() {
