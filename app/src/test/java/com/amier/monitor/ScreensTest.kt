@@ -14,6 +14,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -134,6 +136,45 @@ class ScreensTest {
         rule.onNodeWithText("YouTube").assertIsDisplayed()
         rule.onNodeWithText("Latar belakang").assertExists()
         shot("4-riwayat-per-aplikasi")
+    }
+
+    @Test fun riwayatKetukTanggalPerbaruiAplikasi() {
+        val calls = ArrayList<Pair<LocalDate, LocalDate>>()
+        val todayApps = listOf(AppUsage(10200, "TikTok Hari Ini", null, Usage(2 * gb, 0), bg = 0))
+        rule.setContent {
+            AppTheme(true) {
+                HistoryScreen(
+                    cycleDay = 1,
+                    loadDays = { f, t -> days(f, t) },
+                    loadApps = { f, t ->
+                        calls += f to t
+                        if (f == today && t == today) todayApps else apps
+                    },
+                    appIcon = { null },
+                    onBack = {},
+                    today = today,
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("Per aplikasi").performClick()
+        rule.onNodeWithText("YouTube").assertIsDisplayed()
+        // Ketuk batang paling kanan (hari ini).
+        rule.onNodeWithText("Ketuk batang untuk rincian").assertIsDisplayed()
+        val hintBounds = rule.onNodeWithText("Ketuk batang untuk rincian").fetchSemanticsNode().boundsInRoot
+        val rightLabelBounds = rule.onNodeWithText("18 Des").fetchSemanticsNode().boundsInRoot
+        val tapY = hintBounds.top - 80f
+        val tapX = rightLabelBounds.right - 4f
+        rule.onRoot().performTouchInput {
+            click(androidx.compose.ui.geometry.Offset(tapX, tapY))
+        }
+        rule.waitForIdle()
+        assertEquals("Calls were: $calls", true, calls.contains(today to today))
+        rule.onNodeWithText("TikTok Hari Ini").assertIsDisplayed()
+        rule.onAllNodesWithText("YouTube").assertCountEquals(0)
+        rule.onNodeWithText("Lihat semua").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("YouTube").assertIsDisplayed()
     }
 
     @Test fun pengaturan() {

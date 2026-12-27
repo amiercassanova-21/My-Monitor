@@ -86,6 +86,8 @@ internal class MainState : ViewModel() {
     var lastBandChange by mutableStateOf<BandChange?>(null)
     var installedApps by mutableStateOf<List<Pair<String, String>>>(emptyList())
     var ignoredApps by mutableStateOf<Set<String>>(emptySet())
+    var today by mutableStateOf(LocalDate.now())
+    val iconCache = android.util.LruCache<String, ImageBitmap>(120)
     var testJob: Job? = null
     var pingJob: Job? = null
 }
@@ -98,7 +100,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var bandReader: BandReader
     private lateinit var simReader: SimReader
     private var isMediaTek = true
-    private val icons = HashMap<String, ImageBitmap?>()
 
     private fun readSettings() = SettingsState(
         themeMode = prefs.themeMode,
@@ -152,10 +153,12 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 // Izin "tampil di atas aplikasi lain" bisa berubah saat kembali dari layar izin.
                 state.settings = readSettings()
+                state.today = LocalDate.now()
                 var tick = 0
                 while (true) {
-                    state.speed = meter.sample()
-                    state.speedHistory = (state.speedHistory + state.speed).takeLast(GRAPH_POINTS)
+                    val sample = withContext(Dispatchers.IO) { meter.sample() }
+                    state.speed = sample
+                    state.speedHistory = (state.speedHistory + sample).takeLast(GRAPH_POINTS)
                     if (tick % 2 == 0) {
                         state.netInfo = withContext(Dispatchers.IO) { net.read() }
                     }
@@ -167,14 +170,21 @@ class MainActivity : ComponentActivity() {
                         readSims()
                         // Ping berurutan (tanpa tumpang tindih) tiap 2 detik selama tab Jaringan terbuka.
                         if (prefs.pingOn && state.pingJob?.isActive != true) {
+                            val host = prefs.pingHost
                             state.pingJob = launch {
-                                val p = tcpPing(prefs.pingHost)
-                                state.ping = p
-                                state.pingSamples = (state.pingSamples + p).takeLast(30)
+                                val p = tcpPing(host)
+                                if (prefs.pingOn && prefs.pingHost == host) {
+                                    state.ping = p
+                                    state.pingSamples = (state.pingSamples + p).takeLast(30)
+                                }
                             }
                         }
                     }
-                    if (tick % 60 == 0) state.signalLog = prefs.signalLog
+                    if (tick % 60 == 0) {
+                        state.signalLog = prefs.signalLog
+                        val nowDate = LocalDate.now()
+                        if (nowDate != state.today) state.today = nowDate
+                    }
                     if (tick % 5 == 0) {
                         state.hasAccess = reader.hasAccess()
                         state.batteryFree = power.isIgnoringBatteryOptimizations(packageName)
@@ -182,6 +192,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (tick % 30 == 0 && state.hasAccess) {
                         val today = LocalDate.now()
+                        state.today = today
                         state.week = withContext(Dispatchers.IO) { reader.daily(today.minusDays(6), today) }
                     }
                     tick++
@@ -280,6 +291,7 @@ class MainActivity : ComponentActivity() {
                 loadApps = { f, t -> withContext(Dispatchers.IO) { reader.perApp(f, t) } },
                 appIcon = ::appIcon,
                 onBack = null,
+                today = state.today,
                 insets = noInsets,
             )
             MainTab.NETWORK -> NetworkScreen(
@@ -405,18 +417,39 @@ class MainActivity : ComponentActivity() {
     private fun applySetting(c: SettingChange) {
         when (c) {
             is SettingChange.Theme -> { prefs.themeMode = c.mode; applySystemBars(c.mode) }
-            is SettingChange.CycleDay -> prefs.cycleDay = c.day
+            is SettingChange.CycleDay -> {
+                prefs.cycleDay = c.day
+                if (state.hasAccess) {
+                    lifecycleScope.launch { state.snap = withContext(Dispatchers.IO) { reader.read(c.day) } }
+                }
+            }
             is SettingChange.Quota -> prefs.quotaGb = c.gb
             is SettingChange.QuotaAlert -> prefs.quotaAlertOn = c.on
-            is SettingChange.Ping -> { prefs.pingOn = c.on; if (!c.on) state.ping = null; state.pingSamples = emptyList() }
-            is SettingChange.PingHost -> { prefs.pingHost = c.host; state.ping = null; state.pingSamples = emptyList() }
+            is SettingChange.Ping -> {
+                prefs.pingOn = c.on
+                state.pingJob?.cancel()
+                state.pingJob = null
+                if (!c.on) state.ping = null
+                state.pingSamples = emptyList()
+            }
+            is SettingChange.PingHost -> {
+                prefs.pingHost = c.host
+                state.pingJob?.cancel()
+                state.pingJob = null
+                state.ping = null
+                state.pingSamples = emptyList()
+            }
             is SettingChange.BgAlert -> prefs.bgAlertOn = c.on
             is SettingChange.BgAlertMb -> prefs.bgAlertMb = c.mb
             is SettingChange.Quiet -> prefs.quietOn = c.on
             is SettingChange.QuietStart -> prefs.quietStart = c.hour
             is SettingChange.QuietEnd -> prefs.quietEnd = c.hour
             is SettingChange.Weekly -> prefs.weeklyOn = c.on
-            is SettingChange.Floating -> { prefs.floatOn = c.on; MonitorService.refreshTile(this) }
+            is SettingChange.Floating -> {
+                prefs.floatOn = c.on
+                if (c.on && !MonitorService.running) MonitorService.start(this)
+                MonitorService.refreshTile(this)
+            }
             is SettingChange.FloatCompact -> prefs.floatCompact = c.on
             is SettingChange.FloatPing -> prefs.floatPing = c.on
             is SettingChange.FloatAutoHide -> prefs.floatAutoHide = c.on
@@ -438,7 +471,12 @@ class MainActivity : ComponentActivity() {
                 val list = withContext(Dispatchers.IO) {
                     val pm = packageManager
                     pm.getInstalledApplications(0)
-                        .filter { it.packageName != packageName }
+                        .filter {
+                            it.packageName != packageName && (
+                                (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 ||
+                                    pm.getLaunchIntentForPackage(it.packageName) != null
+                                )
+                        }
                         .map { it.packageName to pm.getApplicationLabel(it).toString() }
                         .sortedBy { it.second.lowercase() }
                 }
@@ -599,14 +637,28 @@ class MainActivity : ComponentActivity() {
                 } else {
                     ""
                 }
-                // Ping gagal (mis. port diblokir) tidak menggagalkan tes; ditulis 0.
-                val p = SpeedTest.ping() ?: 0L
-                state.testState = TestState.Running("Unduh", p, null, null, 0.0)
-                val d = SpeedTest.download { v -> state.testState = TestState.Running("Unduh", p, null, null, v) }
-                state.testState = TestState.Running("Unggah", p, d, null, 0.0)
-                val u = SpeedTest.upload { v -> state.testState = TestState.Running("Unggah", p, d, null, v) }
+                // Ping gagal (mis. port diblokir) tidak menggagalkan tes; ditulis -1 (tampil "—").
+                val p = SpeedTest.ping() ?: -1L
+                val uiPing = p.takeIf { it >= 0L }
+                state.testState = TestState.Running("Unduh", uiPing, null, null, 0.0)
+                val d = SpeedTest.download { v ->
+                    runOnUiThread {
+                        if (state.testJob?.isActive == true) {
+                            state.testState = TestState.Running("Unduh", uiPing, null, null, v)
+                        }
+                    }
+                }
+                state.testState = TestState.Running("Unggah", uiPing, d, null, 0.0)
+                val u = SpeedTest.upload { v ->
+                    runOnUiThread {
+                        if (state.testJob?.isActive == true) {
+                            state.testState = TestState.Running("Unggah", uiPing, d, null, v)
+                        }
+                    }
+                }
                 val activeAfter = withContext(Dispatchers.IO) { net.activeLabel() }
-                val r = SpeedResult(System.currentTimeMillis(), p, d, u, activeAfter, testBand)
+                val finalBand = if (activeAfter == "Seluler") testBand else ""
+                val r = SpeedResult(System.currentTimeMillis(), p, d, u, activeAfter, finalBand)
                 prefs.speedTests = listOf(r) + prefs.speedTests
                 state.testHistory = prefs.speedTests
                 state.testState = TestState.Done(r)
@@ -625,7 +677,11 @@ class MainActivity : ComponentActivity() {
             try {
                 val uri = withContext(Dispatchers.IO) {
                     val bmp = ShareCard.render(s)
-                    ShareCard.writeFile(this@MainActivity, bmp)
+                    try {
+                        ShareCard.writeFile(this@MainActivity, bmp)
+                    } finally {
+                        bmp.recycle()
+                    }
                 }
                 ShareCard.launchShare(this@MainActivity, uri)
             } catch (e: Exception) {
@@ -646,9 +702,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun appIcon(pkg: String): ImageBitmap? = icons.getOrPut(pkg) {
-        try {
-            packageManager.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap()
+    private fun appIcon(pkg: String): ImageBitmap? {
+        state.iconCache.get(pkg)?.let { return it }
+        return try {
+            packageManager.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap().also {
+                state.iconCache.put(pkg, it)
+            }
         } catch (e: Exception) {
             null
         }
@@ -678,11 +737,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openOverlayPermission() {
-        try {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-        } catch (e: ActivityNotFoundException) {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
-        }
+        openFirst(
+            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")),
+            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION),
+        )
     }
 
     // Warna ikon status/navigasi bar mengikuti mode yang dipilih, bukan hanya mode sistem.
@@ -697,20 +755,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openUsageAccess() {
-        val withPkg = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:$packageName"))
-        try {
-            startActivity(withPkg)
-        } catch (e: ActivityNotFoundException) {
-            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-        }
+        openFirst(
+            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:$packageName")),
+            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+        )
     }
 
     @android.annotation.SuppressLint("BatteryLife")
     private fun openBattery() {
-        try {
-            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-        } catch (e: ActivityNotFoundException) {
-            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        }
+        openFirst(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+        )
     }
 }

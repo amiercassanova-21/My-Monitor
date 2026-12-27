@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -238,9 +239,12 @@ fun StackedBars(
     val w = wifiColor()
     val empty = MaterialTheme.colorScheme.surfaceVariant
     val max = (days.maxOfOrNull { it.usage.total } ?: 0L).coerceAtLeast(1L).toFloat()
+    val latestOnSelect = androidx.compose.runtime.rememberUpdatedState(onSelect)
     val tap = if (onSelect != null && days.isNotEmpty()) {
         Modifier.pointerInput(days) {
-            detectTapGestures { p -> onSelect((p.x / (size.width.toFloat() / days.size)).toInt().coerceIn(0, days.lastIndex)) }
+            detectTapGestures { p ->
+                latestOnSelect.value?.invoke((p.x / (size.width.toFloat() / days.size)).toInt().coerceIn(0, days.lastIndex))
+            }
         }
     } else Modifier
     Canvas(modifier.then(tap)) {
@@ -593,14 +597,27 @@ fun SettingsScreen(
                 SwitchRow("Ringkasan mingguan", "Setiap Minggu pukul 20.00", state.weeklyOn) { onChange(SettingChange.Weekly(it)) }
             }
             Group("Fitur") {
-                SwitchRow(
-                    "Speed meter melayang",
-                    if (state.floatOn && !state.floatAllowed) "Ketuk untuk memberi izin tampil di atas aplikasi lain"
-                    else "Kecepatan mengambang di atas aplikasi lain, bisa digeser",
-                    state.floatOn,
-                ) {
-                    onChange(SettingChange.Floating(it))
-                    if (it && !state.floatAllowed) onOpenOverlayPermission()
+                if (state.floatOn && !state.floatAllowed) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenOverlayPermission)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RowText("Speed meter melayang", "Ketuk untuk memberi izin tampil di atas aplikasi lain", Modifier.weight(1f))
+                        Spacer(Modifier.width(12.dp))
+                        Switch(checked = true, onCheckedChange = { onChange(SettingChange.Floating(it)) })
+                    }
+                } else {
+                    SwitchRow(
+                        "Speed meter melayang",
+                        "Kecepatan mengambang di atas aplikasi lain, bisa digeser",
+                        state.floatOn,
+                    ) {
+                        onChange(SettingChange.Floating(it))
+                        if (it && !state.floatAllowed) onOpenOverlayPermission()
+                    }
                 }
                 if (state.floatOn) {
                     SwitchRow("Mode ringkas", "Ukuran teks lebih kecil (mis. 2,4M)", state.floatCompact) {
@@ -885,36 +902,41 @@ fun WhitelistScreen(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                if (shown.isEmpty()) {
-                    Text(
-                        "Tidak ada aplikasi ditemukan.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 16.dp),
-                    )
-                } else {
-                    AppCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(vertical = 4.dp)) {
-                            shown.forEachIndexed { i, (pkg, label) ->
-                                if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                                val checked = pkg in ignored
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onToggle(pkg, !checked) }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    androidx.compose.material3.Checkbox(
-                                        checked = checked,
-                                        onCheckedChange = { onToggle(pkg, it) },
-                                    )
-                                    Column(Modifier.weight(1f).padding(start = 6.dp)) {
-                                        Text(label, style = MaterialTheme.typography.bodyLarge)
-                                        Text(pkg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
+            if (shown.isEmpty()) {
+                Text(
+                    "Tidak ada aplikasi ditemukan.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 16.dp),
+                )
+            } else {
+                val border = amoledBorder()
+                androidx.compose.foundation.lazy.LazyColumn(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (LocalAmoled.current) Color.Black else MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .then(if (border != null) Modifier.border(border, RoundedCornerShape(12.dp)) else Modifier),
+                ) {
+                    items(count = shown.size, key = { shown[it].first }) { i ->
+                        val (pkg, label) = shown[i]
+                        if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        val checked = pkg in ignored
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggle(pkg, !checked) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.Checkbox(
+                                checked = checked,
+                                onCheckedChange = { onToggle(pkg, it) },
+                            )
+                            Column(Modifier.weight(1f).padding(start = 6.dp)) {
+                                Text(label, style = MaterialTheme.typography.bodyLarge)
+                                Text(pkg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

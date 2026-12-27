@@ -5,7 +5,7 @@ plugins {
 }
 
 // Nomor build dari GitHub Actions (build-N). Lokal = 0.
-val buildNumber = (System.getenv("BUILD_NUMBER") ?: "0").toInt()
+val buildNumber = System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 0
 
 android {
     namespace = "com.amier.monitor"
@@ -16,7 +16,7 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = 1000 + buildNumber
-        versionName = "1.6.1"
+        versionName = "1.6.2"
         buildConfigField("int", "BUILD_NUMBER", buildNumber.toString())
     }
 

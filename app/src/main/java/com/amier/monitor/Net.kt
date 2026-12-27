@@ -173,10 +173,14 @@ fun fetchPublicIp(): IpResult {
         {
             val o = JSONObject(getText("https://ipwho.is/?fields=success,message,ip,city,country,connection"))
             if (!o.optBoolean("success")) throw IOException(o.optString("message").ifBlank { "ditolak" })
-            val conn = o.optJSONObject("connection")
-            val isp = conn?.optString("isp")?.takeIf { it.isNotBlank() } ?: conn?.optString("org")?.takeIf { it.isNotBlank() } ?: "—"
-            val place = listOf(o.optString("city"), o.optString("country")).filter { it.isNotBlank() }.joinToString(", ")
-            PublicIp(o.optString("ip"), isp, place.ifEmpty { "—" })
+            val ip = o.optString("ip")
+            if (ip.isBlank()) null
+            else {
+                val conn = o.optJSONObject("connection")
+                val isp = conn?.optString("isp")?.takeIf { it.isNotBlank() } ?: conn?.optString("org")?.takeIf { it.isNotBlank() } ?: "—"
+                val place = listOf(o.optString("city"), o.optString("country")).filter { it.isNotBlank() }.joinToString(", ")
+                PublicIp(ip, isp, place.ifEmpty { "—" })
+            }
         },
         {
             val lines = getText("https://1.1.1.1/cdn-cgi/trace").lines().associate { it.substringBefore('=') to it.substringAfter('=', "") }
@@ -232,6 +236,7 @@ object SpeedTest {
     ): Double = withContext(Dispatchers.IO) {
         val workerCount = streams.coerceIn(1, sources.size.coerceAtLeast(1))
         val total = java.util.concurrent.atomic.AtomicLong(0L)
+        val started = java.util.concurrent.atomic.AtomicBoolean(false)
         val lastProgress = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
         val start = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
         val lastError = java.util.concurrent.atomic.AtomicReference("")
@@ -240,7 +245,7 @@ object SpeedTest {
             val buf = ByteArray(64 * 1024)
             var idx = initialIdx % sources.size
             var tried = 0
-            while (System.nanoTime() - start.get() < PHASE_NANOS) {
+            while (!started.get() || System.nanoTime() - start.get() < PHASE_NANOS) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val failure: String? = try {
                     val c = httpConn(sources[idx], 10_000)
@@ -254,8 +259,12 @@ object SpeedTest {
                                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                     val n = input.read(buf)
                                     if (n < 0) break
-                                    val curTotal = total.addAndGet(n.toLong())
                                     val now = System.nanoTime()
+                                    if (started.compareAndSet(false, true)) {
+                                        start.set(now)
+                                        lastProgress.set(now)
+                                    }
+                                    val curTotal = total.addAndGet(n.toLong())
                                     val prev = lastProgress.get()
                                     if (now - prev > 250_000_000L && lastProgress.compareAndSet(prev, now)) {
                                         onProgress(mbps(curTotal, now - start.get()))
@@ -273,15 +282,9 @@ object SpeedTest {
                 }
                 if (failure != null) {
                     lastError.set(failure)
-                    if (total.get() > 0L) break // sudah ada hasil terukur
                     tried++
                     if (tried >= sources.size) break
                     idx = (idx + 1) % sources.size
-                    if (workerCount == 1) {
-                        val now = System.nanoTime()
-                        start.set(now) // waktu tunggu server yang menolak tidak ikut dihitung
-                        lastProgress.set(now)
-                    }
                 }
             }
         }

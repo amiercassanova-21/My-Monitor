@@ -18,15 +18,18 @@ import android.widget.TextView
 class FloatMeter(private val ctx: Context, private val prefs: Prefs) {
     private val wm = ctx.getSystemService(WindowManager::class.java)
     private var view: TextView? = null
+    private var params: WindowManager.LayoutParams? = null
     private var idleTicks = 0
     private var dragging = false
+    private var touchDisabled = false
 
     fun canShow() = Settings.canDrawOverlays(ctx)
 
     @SuppressLint("ClickableViewAccessibility")
     fun show() {
         if (view != null || !canShow()) return
-        val density = ctx.resources.displayMetrics.density
+        val dm = ctx.resources.displayMetrics
+        val density = dm.density
         val tv = TextView(ctx).apply {
             setTextColor(0xFFFFFFFF.toInt())
             textSize = 12f
@@ -42,6 +45,8 @@ class FloatMeter(private val ctx: Context, private val prefs: Prefs) {
             }
             text = "↓ 0 KB/s  ↑ 0 KB/s"
         }
+        val maxX = (dm.widthPixels - (80 * density).toInt()).coerceAtLeast(0)
+        val maxY = (dm.heightPixels - (40 * density).toInt()).coerceAtLeast(0)
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -50,8 +55,8 @@ class FloatMeter(private val ctx: Context, private val prefs: Prefs) {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = prefs.floatX
-            y = prefs.floatY
+            x = prefs.floatX.coerceIn(0, maxX)
+            y = prefs.floatY.coerceIn(0, maxY)
         }
         var downX = 0f
         var downY = 0f
@@ -61,9 +66,16 @@ class FloatMeter(private val ctx: Context, private val prefs: Prefs) {
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> { dragging = true; downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y }
                 MotionEvent.ACTION_MOVE -> {
-                    lp.x = startX + (e.rawX - downX).toInt()
-                    lp.y = startY + (e.rawY - downY).toInt()
-                    wm.updateViewLayout(v, lp)
+                    val curDm = ctx.resources.displayMetrics
+                    val curMaxX = (curDm.widthPixels - v.width.coerceAtLeast(1)).coerceAtLeast(0)
+                    val curMaxY = (curDm.heightPixels - v.height.coerceAtLeast(1)).coerceAtLeast(0)
+                    lp.x = (startX + (e.rawX - downX).toInt()).coerceIn(0, curMaxX)
+                    lp.y = (startY + (e.rawY - downY).toInt()).coerceIn(0, curMaxY)
+                    try {
+                        wm.updateViewLayout(v, lp)
+                    } catch (_: Exception) {
+                        // Izin dicabut atau view sudah dilepas.
+                    }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     dragging = false
@@ -76,7 +88,9 @@ class FloatMeter(private val ctx: Context, private val prefs: Prefs) {
         try {
             wm.addView(tv, lp)
             view = tv
+            params = lp
             idleTicks = 0
+            touchDisabled = false
         } catch (e: Exception) {
             // Izin dicabut di tengah jalan.
         }
@@ -99,11 +113,29 @@ class FloatMeter(private val ctx: Context, private val prefs: Prefs) {
         if (tv.alpha != targetAlpha) {
             tv.animate().alpha(targetAlpha).setDuration(200).start()
         }
+        // Jangan tangkap sentuhan aplikasi di bawahnya saat sedang disembunyikan otomatis.
+        if (touchDisabled != shouldHide) {
+            params?.let { lp ->
+                lp.flags = if (shouldHide) {
+                    lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                } else {
+                    lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                }
+                try {
+                    wm.updateViewLayout(tv, lp)
+                    touchDisabled = shouldHide
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     fun hide() {
         view?.let { try { wm.removeView(it) } catch (e: Exception) { } }
         view = null
+        params = null
         idleTicks = 0
+        dragging = false
+        touchDisabled = false
     }
 }

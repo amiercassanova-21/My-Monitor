@@ -52,14 +52,20 @@ class MonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
-        ServiceCompat.startForeground(this, NOTIF_ID, build(Speed(0, 0), null), type)
+        val initNotif = if (loop?.isActive == true && lastTitleCache.isNotEmpty()) {
+            build(lastTitleCache, lastSnapCache, lastIconCache ?: speedIcon(0L))
+        } else {
+            build(Speed(0, 0), lastSnapCache)
+        }
+        ServiceCompat.startForeground(this, NOTIF_ID, initNotif, type)
         running = true
         refreshTile(this)
-        if (loop == null) loop = scope.launch { run() }
+        if (loop?.isActive != true) loop = scope.launch { run() }
         return START_STICKY
     }
 
     override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
         floatMeter?.let { f -> main.post { f.hide() } }
         running = false
         refreshTile(this)
@@ -73,11 +79,13 @@ class MonitorService : Service() {
         val prefs = Prefs(this)
         val float = FloatMeter(this, prefs).also { floatMeter = it }
         val netReader = NetReader(this)
-        var snap: Snapshot? = null
+        var snap: Snapshot? = lastSnapCache
         var lastTitle = ""
         var lastText = ""
+        var lastNotifTop: Boolean? = null
         var lastSpeedKey: Pair<String, String>? = null
         var lastIcon: Icon? = null
+        var lastFloatOn = false
         var pingJob: Job? = null
         var tick = 0
         while (scope.isActive) {
@@ -86,6 +94,7 @@ class MonitorService : Service() {
             if (tick % 30 == 0 && reader.hasAccess()) {
                 val s = reader.read(prefs.cycleDay)
                 snap = s
+                lastSnapCache = s
                 if (prefs.quotaAlertOn) checkQuota(prefs, s)
             }
             // Ping tiap 5 detik tanpa tumpang tindih supaya hasil tetap berurutan.
@@ -99,33 +108,42 @@ class MonitorService : Service() {
                 speedIcon(speed.total).also {
                     lastSpeedKey = speedKey
                     lastIcon = it
+                    lastIconCache = it
                 }
             } else {
                 lastIcon!!
             }
             val title = notifTitle(speed, ping)
             val text = notifSummary(snap)
-            if (title != lastTitle || text != lastText || tick == 0) {
-                nm.notify(NOTIF_ID, build(title, snap, icon))
+            val notifTop = prefs.notifTopOn
+            val channelChanged = lastNotifTop != null && lastNotifTop != notifTop
+            if (channelChanged || title != lastTitle || text != lastText || tick == 0) {
+                if (channelChanged) nm.cancel(NOTIF_ID)
+                nm.notify(NOTIF_ID, build(title, snap, icon, notifTop))
                 lastTitle = title
+                lastTitleCache = title
                 lastText = text
+                lastNotifTop = notifTop
             }
             if (tick % 5 == 0) {
                 UsageWidget.update(this, snap, speed)
                 SpeedWidget.update(this, speed)
             }
             val showFloat = prefs.floatOn
-            val floatCompact = prefs.floatCompact
-            val floatPing = prefs.floatPing
-            val floatAutoHide = prefs.floatAutoHide
-            val curPing = ping
-            main.post {
-                if (showFloat) {
-                    float.show()
-                    float.update(speed, curPing, floatCompact, floatPing, floatAutoHide)
-                } else {
-                    float.hide()
+            if (showFloat || lastFloatOn) {
+                val floatCompact = prefs.floatCompact
+                val floatPing = prefs.floatPing
+                val floatAutoHide = prefs.floatAutoHide
+                val curPing = ping
+                main.post {
+                    if (showFloat) {
+                        float.show()
+                        float.update(speed, curPing, floatCompact, floatPing, floatAutoHide)
+                    } else {
+                        float.hide()
+                    }
                 }
+                lastFloatOn = showFloat
             }
             // Riwayat sinyal: satu sampel tiap menit, dirata-rata per jam.
             if (tick % 60 == 15 && prefs.signalLogOn) {
@@ -142,6 +160,9 @@ class MonitorService : Service() {
     }
 
     @Volatile private var ping: Long? = null
+    @Volatile private var lastSnapCache: Snapshot? = null
+    @Volatile private var lastTitleCache: String = ""
+    @Volatile private var lastIconCache: Icon? = null
     private val main = Handler(Looper.getMainLooper())
     private var floatMeter: FloatMeter? = null
 
@@ -155,7 +176,9 @@ class MonitorService : Service() {
         val limit = prefs.bgAlertMb * 1_000_000L
         val ignored = prefs.bgAlertIgnore
         val saved = prefs.bgAlerted.split(":", limit = 2)
-        val done = if (saved.size == 2 && saved[0] == today.toString()) saved[1].split(",").toMutableSet() else mutableSetOf()
+        val done = if (saved.size == 2 && saved[0] == today.toString()) {
+            saved[1].split(",").filter { it.isNotBlank() }.toMutableSet()
+        } else mutableSetOf()
         val heavy = reader.perApp(today, today, backgroundOnly = true)
             .filter { it.pkg != null && it.pkg !in ignored && it.usage.total >= limit && it.uid.toString() !in done }
             .take(5)
@@ -167,7 +190,7 @@ class MonitorService : Service() {
                 .setContentIntent(openApp(this))
                 .setAutoCancel(true)
                 .build()
-            nm.notify(BG_ID_BASE + (a.uid % 1000), n)
+            nm.notify(BG_ID_BASE + a.uid, n)
             done += a.uid.toString()
         }
         if (heavy.isNotEmpty()) prefs.bgAlerted = "$today:${done.joinToString(",")}"
@@ -237,12 +260,11 @@ class MonitorService : Service() {
     }
 
     private fun build(speed: Speed, snap: Snapshot?, ping: Long? = null): Notification =
-        build(notifTitle(speed, ping), snap, speedIcon(speed.total))
+        build(notifTitle(speed, ping), snap, speedIcon(speed.total), Prefs(this).notifTopOn)
 
-    private fun build(title: String, snap: Snapshot?, icon: Icon): Notification {
+    private fun build(title: String, snap: Snapshot?, icon: Icon, top: Boolean = Prefs(this).notifTopOn): Notification {
         // "Selalu di atas": kanal prioritas Default (tanpa suara/getar) berada di atas notifikasi prioritas Rendah,
         // dan notifikasi layanan berwarna (colorized) diurutkan Android di atas notifikasi biasa.
-        val top = Prefs(this).notifTopOn
         val b = Notification.Builder(this, if (top) CHANNEL_TOP else CHANNEL)
             .setSmallIcon(icon)
             .setContentTitle(title)

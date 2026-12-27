@@ -43,8 +43,8 @@ class BandTest {
         repeat(3) {
             t.add(
                 listOf(
-                    CellObs(BandId(Rat.G4, 3), true, BandSample(-85, 15)),
-                    CellObs(BandId(Rat.G4, 3), false, BandSample(-100, 5)),
+                    CellObs(BandId(Rat.G4, 3), true, BandSample(-90, 15)),
+                    CellObs(BandId(Rat.G4, 3), false, BandSample(-80, 5)),
                     CellObs(BandId(Rat.G4, 1), false, BandSample(-115, -2)),
                     CellObs(BandId(Rat.G5, 40), false, BandSample(-88, 14)),
                 ),
@@ -53,13 +53,13 @@ class BandTest {
         val st = t.stats()
         assertEquals(3, st.size)
         val b3 = st.first { it.band.num == 3 && it.band.rat == Rat.G4 }
-        assertEquals(-85, b3.rsrp) // sel terkuat per band
+        assertEquals(-90, b3.rsrp) // sel terdaftar didahulukan dibanding tetangga lebih kuat
         assertTrue(b3.active)
         assertEquals(3, b3.samples)
         // n40 hanya menara sekitar (tidak aktif) → tidak direkomendasikan.
         assertEquals(setOf(BandId(Rat.G4, 3)), bestPerRat(st))
         // Band yang hilang lama dibuang.
-        repeat(16) { t.add(listOf(CellObs(BandId(Rat.G4, 3), true, BandSample(-85, 15)))) }
+        repeat(16) { t.add(listOf(CellObs(BandId(Rat.G4, 3), true, BandSample(-90, 15)))) }
         assertEquals(listOf(BandId(Rat.G4, 3)), t.stats().map { it.band })
     }
 

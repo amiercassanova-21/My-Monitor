@@ -100,21 +100,56 @@ fun HistoryScreen(
     var byApp by rememberSaveable { mutableStateOf(false) }
     var appFilter by rememberSaveable { mutableStateOf(AppFilter.ALL) }
     var appQuery by rememberSaveable { mutableStateOf("") }
+    var selectedDateIso by rememberSaveable { mutableStateOf<String?>(null) }
     var days by remember { mutableStateOf<List<DayUsage>>(emptyList()) }
-    var apps by remember { mutableStateOf<List<AppUsage>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var selected by remember { mutableStateOf<Int?>(null) }
+    var rangeApps by remember { mutableStateOf<List<AppUsage>>(emptyList()) }
+    var dayAppsCache by remember { mutableStateOf<Map<LocalDate, List<AppUsage>>>(emptyMap()) }
+    var loadingDays by remember { mutableStateOf(true) }
+    var loadingRangeApps by remember { mutableStateOf(true) }
+    var loadingDayApps by remember { mutableStateOf(false) }
 
-    LaunchedEffect(range) {
-        loading = true
-        selected = null
+    LaunchedEffect(range, cycleDay, today) {
+        loadingDays = true
+        loadingRangeApps = true
+        selectedDateIso = null
+        dayAppsCache = emptyMap()
         val (from, to) = rangeDates(range, today, cycleDay)
-        days = loadDays(from, to)
-        apps = loadApps(from, to)
-        loading = false
+        val loadedDays = loadDays(from, to)
+        days = loadedDays
+        loadingDays = false
+        rangeApps = loadApps(from, to)
+        loadingRangeApps = false
     }
 
-    val filteredApps = remember(apps, appQuery, appFilter) { filterApps(apps, appQuery, appFilter) }
+    val selected = selectedDateIso?.let { iso ->
+        days.indexOfFirst { it.date.toString() == iso }.takeIf { it >= 0 }
+    }
+    val selectedDay = selected?.let { days.getOrNull(it) }
+
+    // Muat pemakaian aplikasi khusus untuk tanggal yang diketuk (cache supaya pindah tanggal cepat).
+    LaunchedEffect(selectedDay?.date, range, cycleDay, today) {
+        val d = selectedDay?.date ?: run {
+            loadingDayApps = false
+            return@LaunchedEffect
+        }
+        if (d !in dayAppsCache) {
+            loadingDayApps = true
+            try {
+                val loaded = loadApps(d, d)
+                dayAppsCache = dayAppsCache + (d to loaded)
+            } finally {
+                loadingDayApps = false
+            }
+        }
+    }
+
+    val activeApps = if (selectedDay != null) dayAppsCache[selectedDay.date].orEmpty() else rangeApps
+    val isAppLoading = loadingDays || if (selectedDay != null) {
+        loadingDayApps && selectedDay.date !in dayAppsCache
+    } else {
+        loadingRangeApps
+    }
+    val filteredApps = remember(activeApps, appQuery, appFilter) { filterApps(activeApps, appQuery, appFilter) }
 
     Scaffold(contentWindowInsets = insets, topBar = { BackBar("Riwayat", onBack) }) { pad ->
         LazyColumn(
@@ -129,7 +164,12 @@ fun HistoryScreen(
                     }
                 }
             }
-            item { SummaryCard(days, selected) { selected = if (selected == it) null else it } }
+            item {
+                SummaryCard(days, selected) { idx ->
+                    val tapped = days.getOrNull(idx)?.date?.toString()
+                    selectedDateIso = if (selectedDateIso == tapped) null else tapped
+                }
+            }
             item {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     SegmentedButton(
@@ -144,9 +184,37 @@ fun HistoryScreen(
                     ) { Text("Per aplikasi") }
                 }
             }
-            if (byApp && !loading) {
+            if (byApp && !loadingDays) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (selectedDay != null) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Menampilkan: ${dayLabel(selectedDay.date)}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    "Lihat semua",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { selectedDateIso = null }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        } else if (days.isNotEmpty()) {
+                            Text(
+                                "Menampilkan: ${dayMonth(days.first().date)} – ${dayMonth(days.last().date)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         OutlinedTextField(
                             value = appQuery,
                             onValueChange = { appQuery = it },
@@ -171,14 +239,19 @@ fun HistoryScreen(
                 }
             }
             when {
-                loading -> item {
+                !byApp && loadingDays -> item {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                }
+                byApp && isAppLoading -> item {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 }
                 !byApp -> items(days.reversed(), key = { it.date.toString() }) { d -> DayRow(d, d.date == today) }
                 filteredApps.isEmpty() -> item {
                     Text(
-                        if (apps.isEmpty()) "Belum ada data pemakaian aplikasi di rentang ini."
-                        else "Tidak ada aplikasi yang cocok dengan pencarian/filter.",
+                        if (activeApps.isEmpty()) {
+                            if (selectedDay != null) "Belum ada data pemakaian aplikasi pada ${dayLabel(selectedDay.date)}."
+                            else "Belum ada data pemakaian aplikasi di rentang ini."
+                        } else "Tidak ada aplikasi yang cocok dengan pencarian/filter.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 16.dp),

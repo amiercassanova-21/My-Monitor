@@ -73,22 +73,26 @@ class UsageReader(private val ctx: Context) {
         val zone = ZoneId.systemDefault()
         val start = from.atStartOfDay(zone).toInstant().toEpochMilli()
         val end = minOf(to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), System.currentTimeMillis())
+        if (start >= end) return emptyList()
         val byUid = HashMap<Int, LongArray>()
         fun collect(type: Int, idx: Int) {
             try {
-                val stats = nsm.querySummary(type, null, start, end)
-                val b = NetworkStats.Bucket()
-                while (stats.hasNextBucket()) {
-                    stats.getNextBucket(b)
-                    val isBg = b.state == NetworkStats.Bucket.STATE_DEFAULT
-                    // STATE_DEFAULT = pemakaian saat aplikasi tidak di layar (latar belakang).
-                    if (backgroundOnly && !isBg) continue
-                    val arr = byUid.getOrPut(b.uid) { LongArray(3) }
-                    val total = b.rxBytes + b.txBytes
-                    arr[idx] += total
-                    if (isBg) arr[2] += total
+                val stats = nsm.querySummary(type, null, start, end) ?: return
+                try {
+                    val b = NetworkStats.Bucket()
+                    while (stats.hasNextBucket()) {
+                        stats.getNextBucket(b)
+                        val isBg = b.state == NetworkStats.Bucket.STATE_DEFAULT
+                        // STATE_DEFAULT = pemakaian saat aplikasi tidak di layar (latar belakang).
+                        if (backgroundOnly && !isBg) continue
+                        val arr = byUid.getOrPut(b.uid) { LongArray(3) }
+                        val total = b.rxBytes + b.txBytes
+                        arr[idx] += total
+                        if (isBg) arr[2] += total
+                    }
+                } finally {
+                    stats.close()
                 }
-                stats.close()
             } catch (e: Exception) {
                 // Izin belum ada / gagal baca: daftar kosong.
             }
@@ -169,8 +173,12 @@ class SpeedMeter(ctx: Context) {
         mode == "mobile" -> TrafficStats.getMobileRxBytes() to TrafficStats.getMobileTxBytes()
         mode.startsWith("vpn:") && Build.VERSION.SDK_INT >= 31 -> {
             val iface = mode.removePrefix("vpn:")
-            (TrafficStats.getTotalRxBytes() - TrafficStats.getRxBytes(iface)) to
-                (TrafficStats.getTotalTxBytes() - TrafficStats.getTxBytes(iface))
+            val totalRx = TrafficStats.getTotalRxBytes()
+            val totalTx = TrafficStats.getTotalTxBytes()
+            val tunRx = TrafficStats.getRxBytes(iface)
+            val tunTx = TrafficStats.getTxBytes(iface)
+            if (totalRx < 0 || totalTx < 0 || tunRx < 0 || tunTx < 0) -1L to -1L
+            else (totalRx - tunRx) to (totalTx - tunTx)
         }
         else -> TrafficStats.getTotalRxBytes() to TrafficStats.getTotalTxBytes()
     }

@@ -38,6 +38,8 @@ sealed interface TestState {
     data class Failed(val reason: String) : TestState
 }
 
+private val TEST_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM, HH.mm", ID_LOCALE)
+
 @Composable
 fun SpeedTestScreen(
     state: TestState,
@@ -71,7 +73,7 @@ fun SpeedTestScreen(
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                     Spacer(Modifier.height(16.dp))
-                    val ping = (state as? TestState.Running)?.ping ?: (state as? TestState.Done)?.result?.pingMs
+                    val ping = (state as? TestState.Running)?.ping ?: (state as? TestState.Done)?.result?.pingMs?.takeIf { it >= 0L }
                     val down = (state as? TestState.Running)?.down ?: (state as? TestState.Done)?.result?.down
                     val up = (state as? TestState.Running)?.up ?: (state as? TestState.Done)?.result?.up
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -122,8 +124,9 @@ fun SpeedTestScreen(
                             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(b.band, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    val pingText = if (b.ping > 0L) "ping ${b.ping} ms" else "ping —"
                                     Text(
-                                        "${b.count}× tes · ping ${b.ping} ms" + if (i == 0 && perBand.size > 1) " · tercepat" else "",
+                                        "${b.count}× tes · $pingText" + if (i == 0 && perBand.size > 1) " · tercepat" else "",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -146,14 +149,14 @@ fun SpeedTestScreen(
                 AppCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp)) {
                         Text("Riwayat tes", style = MaterialTheme.typography.titleMedium)
-                        val fmt = DateTimeFormatter.ofPattern("d MMM, HH.mm", ID_LOCALE)
                         history.forEachIndexed { i, r ->
                             if (i > 0) HorizontalDivider()
                             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(Instant.ofEpochMilli(r.time).atZone(ZoneId.systemDefault()).format(fmt), style = MaterialTheme.typography.bodyMedium)
+                                    Text(Instant.ofEpochMilli(r.time).atZone(ZoneId.systemDefault()).format(TEST_TIME_FMT), style = MaterialTheme.typography.bodyMedium)
+                                    val pingText = if (r.pingMs >= 0L) "ping ${r.pingMs} ms" else "ping —"
                                     Text(
-                                        listOfNotNull(r.net, r.band.ifBlank { null }, "ping ${r.pingMs} ms").joinToString(" · "),
+                                        listOfNotNull(r.net, r.band.ifBlank { null }, pingText).joinToString(" · "),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

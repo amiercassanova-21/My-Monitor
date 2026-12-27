@@ -136,7 +136,7 @@ class BandTracker(private val keep: Int = 30) {
         round++
         active.clear()
         cells.groupBy { it.band }.forEach { (band, list) ->
-            val best = list.maxBy { it.sample.rsrp }
+            val best = list.filter { it.registered }.maxByOrNull { it.sample.rsrp } ?: list.maxBy { it.sample.rsrp }
             val q = history.getOrPut(band) { ArrayDeque() }
             q.addLast(best.sample)
             while (q.size > keep) q.removeFirst()

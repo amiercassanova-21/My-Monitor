@@ -18,7 +18,7 @@ object ShareCard {
         val h = 1350
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        c.drawColor(0xFF0F1716.toInt())
+        c.drawColor(0xFF000000.toInt())
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         val bold = Typeface.create("sans-serif", Typeface.BOLD)
         val regular = Typeface.create("sans-serif", Typeface.NORMAL)

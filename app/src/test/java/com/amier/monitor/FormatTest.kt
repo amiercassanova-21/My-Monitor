@@ -130,12 +130,24 @@ class FormatTest {
         val r = listOf(
             SpeedResult(1, 30, 100.0, 20.0, "Seluler", "5G n40 · 4G B3"),
             SpeedResult(2, 40, 80.0, 10.0, "Seluler", "5G n40 · 4G B3"),
-            SpeedResult(3, 50, 20.0, 5.0, "Seluler", "4G B3"),
-            SpeedResult(4, 10, 300.0, 50.0, "WiFi"),
+            SpeedResult(3, -1, 20.0, 5.0, "Seluler", "4G B3"),
+            SpeedResult(4, 10, 300.0, 50.0, "WiFi", "5G n40 · 4G B3"),
         )
         val a = bandAverages(r)
         assertEquals(listOf("5G n40 · 4G B3", "4G B3"), a.map { it.band })
         assertEquals(BandAvg("5G n40 · 4G B3", 2, 90.0, 15.0, 35), a[0])
+        assertEquals(BandAvg("4G B3", 1, 20.0, 5.0, -1), a[1])
+    }
+
+    @Test fun sanitasiPemisahDanPembulatanSinyal() {
+        val r = SpeedResult(1, 10, 5.0, 2.0, "Sel|uler;1", "4G|B3;x")
+        val decoded = SpeedResult.decode(r.encode())!!
+        assertEquals("Sel uler 1", decoded.net)
+        assertEquals("4G B3 x", decoded.band)
+        val h = addSignalSample(listOf(SignalHour("2026-12-27T10", -90, 1)), "2026-12-27T10", -91)
+        assertEquals(-90, h.single().avgDbm)
+        val h2 = addSignalSample(listOf(SignalHour("2026-12-27T10", -90, 2)), "2026-12-27T10", -92)
+        assertEquals(-91, h2.single().avgDbm)
     }
 
     @Test fun pingJitterLoss() {

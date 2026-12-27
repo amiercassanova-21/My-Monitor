@@ -135,9 +135,13 @@ fun formatMbps(v: Double): String = when {
 } + " Mbps"
 
 /** Hasil satu kali tes kecepatan. [net] "Seluler"/"WiFi". */
-/** Hasil tes kecepatan. band = band aktif saat tes, mis. "5G n40 · 4G B3" (kosong bila tidak terbaca / data lama). */
+/** Hasil tes kecepatan. band = band aktif saat tes, mis. "5G n40 · 4G B3" (kosong bila tidak terbaca / data lama). pingMs < 0 = gagal/tidak tersedia. */
 data class SpeedResult(val time: Long, val pingMs: Long, val down: Double, val up: Double, val net: String, val band: String = "") {
-    fun encode() = "$time|$pingMs|$down|$up|$net|$band"
+    fun encode(): String {
+        val safeNet = net.replace("|", " ").replace(";", " ")
+        val safeBand = band.replace("|", " ").replace(";", " ")
+        return "$time|$pingMs|$down|$up|$safeNet|$safeBand"
+    }
 
     companion object {
         fun decode(s: String): SpeedResult? {
@@ -158,16 +162,25 @@ data class SpeedResult(val time: Long, val pingMs: Long, val down: Double, val u
 /** Rata-rata hasil tes per kombinasi band. */
 data class BandAvg(val band: String, val count: Int, val down: Double, val up: Double, val ping: Long)
 
-/** Kelompokkan hasil tes seluler per band, urut unduh tercepat. Hasil tanpa info band diabaikan. */
+/** Kelompokkan hasil tes seluler per band, urut unduh tercepat. Hasil WiFi atau tanpa info band diabaikan. */
 fun bandAverages(results: List<SpeedResult>): List<BandAvg> =
-    results.filter { it.band.isNotBlank() }
+    results.filter { it.net == "Seluler" && it.band.isNotBlank() }
         .groupBy { it.band }
-        .map { (band, l) -> BandAvg(band, l.size, l.map { it.down }.average(), l.map { it.up }.average(), l.map { it.pingMs }.average().toLong()) }
+        .map { (band, l) ->
+            val okPings = l.map { it.pingMs }.filter { it > 0L }
+            BandAvg(
+                band,
+                l.size,
+                l.map { it.down }.average(),
+                l.map { it.up }.average(),
+                if (okPings.isEmpty()) -1L else okPings.average().toLong(),
+            )
+        }
         .sortedByDescending { it.down }
 
 /** Rata-rata kekuatan sinyal seluler dalam satu jam. [hour] contoh "2026-12-19T10". */
 data class SignalHour(val hour: String, val avgDbm: Int, val samples: Int) {
-    fun encode() = "$hour|$avgDbm|$samples"
+    fun encode(): String = "${hour.replace("|", " ").replace(";", " ")}|$avgDbm|$samples"
 
     companion object {
         fun decode(s: String): SignalHour? {
@@ -185,7 +198,7 @@ fun hourKey(t: java.time.LocalDateTime): String = String.format(Locale.ROOT, "%s
 fun addSignalSample(log: List<SignalHour>, hour: String, dbm: Int, keep: Int = 168): List<SignalHour> {
     val last = log.lastOrNull()
     val updated = if (last != null && last.hour == hour) {
-        val avg = ((last.avgDbm.toLong() * last.samples + dbm) / (last.samples + 1)).toInt()
+        val avg = Math.round((last.avgDbm.toDouble() * last.samples + dbm) / (last.samples + 1)).toInt()
         log.dropLast(1) + last.copy(avgDbm = avg, samples = last.samples + 1)
     } else {
         log + SignalHour(hour, dbm, 1)
@@ -222,7 +235,7 @@ data class SignalMetric(
         else -> Grade.BAD
     }
 
-    val ranges: String get() = "Bagus: $good $unit ke atas · Sedang: $mid s/d $good $unit · Lemah: di bawah $mid $unit"
+    val ranges: String get() = "Bagus: ≥ $good $unit · Sedang: $mid s/d < $good $unit · Lemah: < $mid $unit"
 }
 
 val SIGNAL_METRICS = listOf(
@@ -306,7 +319,7 @@ fun compactSpeed(bytesPerSec: Long): String {
 
 /** Catatan perpindahan band aktif, mis. "4G B3" -> "5G n40 · 4G B3". */
 data class BandChange(val time: Long, val from: String, val to: String) {
-    fun encode() = "$time|$from|$to"
+    fun encode(): String = "$time|${from.replace("|", " ").replace(";", " ")}|${to.replace("|", " ").replace(";", " ")}"
 
     companion object {
         fun decode(s: String): BandChange? {

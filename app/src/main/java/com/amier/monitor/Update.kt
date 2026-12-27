@@ -39,7 +39,7 @@ object UpdateChecker {
         if (assets != null) {
             for (i in 0 until assets.length()) {
                 val url = assets.getJSONObject(i).optString("browser_download_url")
-                if (url.endsWith(".apk")) { apk = url; break }
+                if (url.startsWith("https://") && url.endsWith(".apk")) { apk = url; break }
             }
         }
         return Release(build, o.optString("name"), o.optString("html_url", RELEASES_URL), apk)
@@ -57,6 +57,10 @@ object UpdateChecker {
 
 /** Catatan perubahan per versi (terbaru di atas). */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "1.6.2" to listOf(
+        "Perbaikan Riwayat: mengetuk batang tanggal (termasuk hari ini) kini memperbarui daftar & total per aplikasi",
+        "Perbaikan stabilitas & akurasi: notifikasi selalu di atas, tes kecepatan paralel, ping gagal tidak lagi tampil 0 ms, speed meter melayang, dan daftar abaikan aplikasi",
+    ),
     "1.6.1" to listOf(
         "Notifikasi kecepatan selalu di urutan atas, tidak lagi bertukar posisi dengan notifikasi lain",
         "Sakelar \"Notifikasi selalu di atas\" di Pengaturan → Notifikasi",

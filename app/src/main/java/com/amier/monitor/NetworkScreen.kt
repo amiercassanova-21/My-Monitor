@@ -200,7 +200,7 @@ fun NetworkScreen(
                         }
                     }
                     if (ip != null) {
-                        var ipHidden by remember { mutableStateOf(false) }
+                        var ipHidden by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                         HorizontalDivider(Modifier.padding(vertical = 12.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("IP publik", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -525,14 +525,17 @@ private fun SpeedGraphCard(history: List<Speed>) {
 /** Riwayat sinyal seluler 24 jam terakhir: satu batang per jam, interaktif (ketuk untuk rincian). */
 @Composable
 private fun SignalHistoryCard(log: List<SignalHour>, now: LocalDateTime) {
-    val hours = (23 downTo 0).map { now.minusHours(it.toLong()) }
-    val byHour = log.associateBy { it.hour }
-    val slots = hours.map { byHour[hourKey(it)] }
+    val curHour = hourKey(now)
+    val (hours, slots, known) = remember(log, curHour) {
+        val h = (23 downTo 0).map { now.minusHours(it.toLong()) }
+        val byHour = log.associateBy { it.hour }
+        val s = h.map { byHour[hourKey(it)] }
+        Triple(h, s, s.filterNotNull())
+    }
     val good = mobileColor()
     val mid = Color(0xFFE0A100)
     val bad = MaterialTheme.colorScheme.error
     val empty = MaterialTheme.colorScheme.surfaceVariant
-    val known = slots.filterNotNull()
     var selected by remember { mutableStateOf<Int?>(null) }
     val selHour = selected?.let { slots.getOrNull(it) }
     AppCard(Modifier.fillMaxWidth()) {
@@ -560,7 +563,7 @@ private fun SignalHistoryCard(log: List<SignalHour>, now: LocalDateTime) {
                     .pointerInput(slots) {
                         detectTapGestures { offset ->
                             val idx = (offset.x / (size.width.toFloat() / slots.size)).toInt().coerceIn(0, slots.lastIndex)
-                            selected = if (selected == idx) null else idx
+                            selected = if (slots[idx] == null || selected == idx) null else idx
                         }
                     },
             ) {
@@ -568,7 +571,7 @@ private fun SignalHistoryCard(log: List<SignalHour>, now: LocalDateTime) {
                 val bw = slot * 0.7f
                 slots.forEachIndexed { i, h ->
                     val x = i * slot + (slot - bw) / 2
-                    val alpha = if (selected == null || selected == i) 1f else 0.35f
+                    val alpha = if (selHour == null || selected == i) 1f else 0.35f
                     if (h == null) {
                         drawRect(empty, Offset(x, size.height - 3.dp.toPx()), Size(bw, 3.dp.toPx()), alpha = alpha)
                     } else {

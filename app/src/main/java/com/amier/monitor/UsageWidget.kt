@@ -23,7 +23,11 @@ class UsageWidget : AppWidgetProvider() {
     }
 
     companion object {
+        @Volatile private var lastSpeed: Speed? = null
+
         fun update(ctx: Context, snap: Snapshot?, speed: Speed?) {
+            if (speed != null) lastSpeed = speed
+            val shownSpeed = speed ?: lastSpeed
             val manager = AppWidgetManager.getInstance(ctx)
             val ids = manager.getAppWidgetIds(ComponentName(ctx, UsageWidget::class.java))
             if (ids.isEmpty()) return
@@ -33,7 +37,7 @@ class UsageWidget : AppWidgetProvider() {
             v.setTextViewText(R.id.w_wifi, "WiFi ${snap?.let { formatBytes(it.today.wifi) } ?: "—"}")
             v.setTextViewText(
                 R.id.w_speed,
-                if (speed != null) "↓ ${formatSpeed(speed.down)}  ↑ ${formatSpeed(speed.up)}" else "Hari ini",
+                if (shownSpeed != null) "↓ ${formatSpeed(shownSpeed.down)}  ↑ ${formatSpeed(shownSpeed.up)}" else "Hari ini",
             )
             v.setOnClickPendingIntent(R.id.w_root, MonitorService.openApp(ctx))
             manager.updateAppWidget(ids, v)
